@@ -1,0 +1,127 @@
+name: Shadow IPA
+
+# Builds an unsigned Shadow.ipa. Signing happens on install with a free Apple ID
+# (Impactor, SideStore, ...). The release and the SideStore source only change on master.
+on:
+  push:
+    branches: [master]
+    paths-ignore: ["**.md"]
+  pull_request:
+    branches: [master]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadow-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Xcode version
+        run: xcodebuild -version && sw_vers
+
+      - name: Build (unsigned)
+        run: |
+          set +e
+          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/Shadow.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="0.1.${{ github.run_number }}" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            > "$RUNNER_TEMP/build.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/build.log" | head -60
+          if [ $status -ne 0 ]; then tail -80 "$RUNNER_TEMP/build.log"; fi
+          exit $status
+
+      - name: Package Shadow.ipa
+        run: |
+          APP=$(find "$RUNNER_TEMP/Shadow.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          test -n "$APP" || { ls -R "$RUNNER_TEMP/Shadow.xcarchive" | head -50; exit 1; }
+          PB=/usr/libexec/PlistBuddy
+          test "$($PB -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = "com.shadow.remote" || { echo "unexpected bundle id"; exit 1; }
+          test "$($PB -c 'Print CFBundleDisplayName' "$APP/Info.plist")" = "Shadow" || { echo "unexpected display name"; exit 1; }
+          echo "APP_VERSION=$($PB -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" >> "$GITHUB_ENV"
+          echo "APP_BUILD=$($PB -c 'Print CFBundleVersion' "$APP/Info.plist")" >> "$GITHUB_ENV"
+          echo "MIN_OS=$($PB -c 'Print MinimumOSVersion' "$APP/Info.plist")" >> "$GITHUB_ENV"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Shadow.ipa Payload
+          ls -la Shadow.ipa
+          $PB -c 'Print CFBundleIdentifier' -c 'Print CFBundleShortVersionString' -c 'Print CFBundleVersion' -c 'Print MinimumOSVersion' "$APP/Info.plist"
+
+      - name: SideStore source (source.json)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          NOTE: ${{ github.event.head_commit.message || 'manual build' }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+          repo = os.environ["REPO"]
+          rel = f"https://github.com/{repo}/releases/download/latest"
+          note = os.environ["NOTE"].splitlines()[0][:200]
+          source = {
+              "name": "Shadow",
+              "identifier": "com.shadow.remote.source",
+              "sourceURL": f"{rel}/source.json",
+              "apps": [{
+                  "name": "Shadow",
+                  "bundleIdentifier": "com.shadow.remote",
+                  "developerName": "Shadow (Moonlight fork)",
+                  "subtitle": "Moonlight with one-touch pairing for Shadow Host",
+                  "localizedDescription": "Personal fork of Moonlight for iOS. Sends the pairing PIN to the Shadow Host helper and asks it to start the streaming host before connecting.",
+                  "iconURL": f"https://raw.githubusercontent.com/{repo}/master/Limelight/Images.xcassets/AppIcon.appiconset/1024x%20icon.png",
+                  "tintColor": "333333",
+                  "versions": [{
+                      "version": os.environ["APP_VERSION"],
+                      "buildVersion": os.environ["APP_BUILD"],
+                      "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "localizedDescription": note,
+                      "downloadURL": f"{rel}/Shadow.ipa",
+                      "size": os.path.getsize("Shadow.ipa"),
+                      "minOSVersion": os.environ["MIN_OS"],
+                  }],
+                  "appPermissions": {"entitlements": [], "privacy": {}},
+              }],
+              "news": [],
+          }
+          with open("source.json", "w", encoding="utf-8") as f:
+              json.dump(source, f, ensure_ascii=False, indent=2)
+          print(json.dumps(source["apps"][0]["versions"][0], ensure_ascii=False))
+          PY
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+
+      - name: Upload Shadow.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shadow-ipa
+          path: Shadow.ipa
+          retention-days: 30
+
+      - name: Publish to the "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || \
+            gh release create latest --title "Latest build" --notes "Unsigned Shadow.ipa from the latest master commit. Sign it with your own Apple ID when installing." --prerelease --target "$GITHUB_SHA"
+          gh release upload latest Shadow.ipa source.json --clobber

@@ -1,3 +1,16 @@
+# Shadow (personal fork of Moonlight iOS)
+
+This is a personal fork of Moonlight for iOS. It is not affiliated with the Moonlight project. It installs next to the official app (bundle id `com.shadow.remote`, display name "Shadow") and talks to the "Shadow Host" helper (port 47880) that runs next to the streaming host on the PC, reached over Tailscale at the address you added in the app.
+
+What changed:
+- Pairing: when Moonlight shows its pairing PIN, Shadow also sends the PIN to the helper, which enters it on the host. The PIN is still shown, so it can be typed by hand if the helper is not there.
+- Prepare: tapping a host asks the helper to start the streaming host service if it is stopped. If the host was offline, Shadow waits for the helper, checks the host again and continues; without a helper you get Moonlight's usual offline menu.
+- Builds: `.github/workflows/shadow-ipa.yml` builds an unsigned `Shadow.ipa` (and a SideStore source) for signing with your own Apple ID.
+
+The code for these changes is in `Limelight/Network/ShadowHelper.*` with small hooks in `MainFrameViewController.m`. License stays GPL-3.0 as upstream.
+
+---
+
 # Moonlight iOS/tvOS
 
 [![CI](https://github.com/moonlight-stream/moonlight-ios/actions/workflows/ci.yml/badge.svg)](https://github.com/moonlight-stream/moonlight-ios/actions/workflows/ci.yml)

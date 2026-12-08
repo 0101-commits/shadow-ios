@@ -26,6 +26,8 @@
 #import "TemporaryApp.h"
 #import "IdManager.h"
 #import "ConnectionHelper.h"
+#import "DiscoveryWorker.h"
+#import "ShadowHelper.h"
 
 #if !TARGET_OS_TV
 #import "SettingsViewController.h"
@@ -64,7 +66,7 @@ static NSMutableSet* hostList;
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
         self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                               message:[NSString stringWithFormat:@"Enter the following PIN on the host machine: %@\n\nIf your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.", PIN]
+                                                               message:[NSString stringWithFormat:@"Shadow is entering this PIN on the host automatically. If pairing does not finish, enter it in the Shadow Host page or the host's web UI: %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
         [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
@@ -75,6 +77,9 @@ static NSMutableSet* hostList;
         }]];
         [[self activeViewController] presentViewController:self->_pairAlert animated:YES completion:nil];
     });
+
+    // Shadow: hand the PIN to the Shadow Host helper so nobody has to type it
+    [ShadowHelper sendPairingPin:PIN forHost:_selectedHost];
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
@@ -331,10 +336,17 @@ static NSMutableSet* hostList;
     // than just hanging for a while and failing as we would in this
     // code path.
     if (host.state != StateOnline && view != nil) {
-        [self hostLongClicked:host view:view];
+        // Shadow: let the Shadow Host helper start Apollo first. Falls back to
+        // the menu above when no helper answers.
+        [self shadowPrepareHost:host view:view];
         return;
     }
-    
+
+    // Shadow: make sure Apollo is running before we talk to it (no-op when it is)
+    if (view != nil) {
+        [ShadowHelper prepareHostInBackground:host];
+    }
+
     Log(LOG_D, @"Clicked host: %@", host.name);
     _selectedHost = host;
     [self updateTitle];
@@ -431,6 +443,35 @@ static NSMutableSet* hostList;
                     });
                 }
             }
+        });
+    }];
+}
+
+// Shadow: a host that is offline (or not checked yet) was tapped. Ask the
+// Shadow Host helper to start Apollo, check the host again and carry on as a
+// normal tap. Without a helper, show Moonlight's usual offline menu.
+- (void) shadowPrepareHost:(TemporaryHost *)host view:(UIView *)view {
+    [self showLoadingFrame: ^{
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            BOOL online = NO;
+            if ([ShadowHelper prepareHost:host]) {
+                [self->_discMan pauseDiscoveryForHost:host];
+                DiscoveryWorker* worker = [[DiscoveryWorker alloc] initWithHost:host uniqueId:[IdManager getUniqueId]];
+                [worker discoverHost];
+                [self->_discMan resumeDiscoveryForHost:host];
+                online = host.state == StateOnline;
+            }
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self hideLoadingFrame: ^{
+                    if (online) {
+                        [self hostClicked:host view:view];
+                    }
+                    else {
+                        [self hostLongClicked:host view:view];
+                    }
+                }];
+            });
         });
     }];
 }
