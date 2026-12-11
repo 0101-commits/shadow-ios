@@ -526,7 +526,7 @@
     uint32_t rtt = 0, variance = 0;
     BOOL haveRtt = LiGetEstimatedRttInfo(&rtt, &variance);
     BOOL relay = [ShadowHelper lastPathIsRelay];
-    NSString* route = relay ? @"중계" : ([ShadowHelper lastPath].length > 0 ? @"바로" : @"연결");
+    NSString* route = relay ? @"중계" : ([ShadowHelper lastPath].length > 0 ? @"직접" : @"연결");
     NSString* text = haveRtt ? [NSString stringWithFormat:@"%@ %ums", route, rtt] : route;
     BOOL good = !relay && (!haveRtt || rtt < 80);
     _qualityPill.text = text;
