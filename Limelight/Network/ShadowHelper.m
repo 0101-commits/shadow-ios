@@ -352,7 +352,7 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
 
 #pragma mark - Connect panel
 
-static NSString* const kStepTitles[] = { @"망 켜기", @"집 PC 확인", @"집 PC 준비", @"짝짓기", @"앱 실행", @"화면" };
+static NSString* const kStepTitles[] = { @"Tailscale 켜기", @"집 PC 확인", @"집 PC 준비", @"기기 등록", @"앱 실행", @"화면 열기" };
 static const NSInteger kStepCount = 6;
 
 @implementation ShadowConnectView {
@@ -382,7 +382,7 @@ static const NSInteger kStepCount = 6;
     [self addSubview:_card];
 
     _title = [[UILabel alloc] init];
-    _title.text = [NSString stringWithFormat:@"%@ 에 연결 중", name ?: @"집 PC"];
+    _title.text = [NSString stringWithFormat:@"%@에 연결 중", name ?: @"집 PC"];
     _title.textColor = [UIColor whiteColor];
     _title.font = [UIFont boldSystemFontOfSize:17];
     _title.adjustsFontSizeToFitWidth = YES;

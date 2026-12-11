@@ -134,7 +134,7 @@ static NSMutableSet* hostList;
 
         if (self->_shadowActive) {
             self->_shadowPairing = NO;
-            [self->_shadowView setStep:3 state:ShadowStepDone detail:@"처음 한 번 끝"];
+            [self->_shadowView setStep:3 state:ShadowStepDone detail:@"등록 끝"];
             [self->_shadowView setStep:4 state:ShadowStepRunning detail:nil];
             [self->_shadowView showMessage:nil];
         }
@@ -210,7 +210,7 @@ static NSMutableSet* hostList;
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self->_shadowActive && host == self->_shadowHost) {
                     host.state = StateOffline;
-                    [self shadowBlockAt:4 message:[NSString stringWithFormat:@"집 PC 에서 앱 목록을 못 받았습니다: %@\n할 일: 다시 시도", appListResp.statusMessage]];
+                    [self shadowBlockAt:4 message:[NSString stringWithFormat:@"집 PC에서 앱 목록을 못 받았습니다: %@\n할 일: 다시 시도", appListResp.statusMessage]];
                     return;
                 }
                 if (self.navigationController.viewControllers.count > 1) {
@@ -418,7 +418,7 @@ static NSMutableSet* hostList;
             if (host.state == StateOffline) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (self->_shadowActive && host == self->_shadowHost) {
-                        [self shadowBlockAt:1 message:@"집 PC 가 꺼진 것으로 보입니다.\n할 일: 다시 시도"];
+                        [self shadowBlockAt:1 message:@"집 PC가 꺼진 것으로 보입니다.\n할 일: 다시 시도"];
                         return;
                     }
                     [self hideLoadingFrame:^{
@@ -442,7 +442,7 @@ static NSMutableSet* hostList;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (self->_shadowActive && host == self->_shadowHost) {
                         host.state = StateOffline;
-                        [self shadowBlockAt:2 message:[NSString stringWithFormat:@"Apollo 에 연결하지 못했습니다: %@\n할 일: 다시 시도", serverInfoResp.statusMessage]];
+                        [self shadowBlockAt:2 message:[NSString stringWithFormat:@"Apollo에 연결하지 못했습니다: %@\n할 일: 다시 시도", serverInfoResp.statusMessage]];
                         return;
                     }
                     if (host != self->_selectedHost) {
@@ -517,7 +517,7 @@ static NSMutableSet* hostList;
     if ([p isEqualToString:@"local"]) {
         return @"같은 PC";
     }
-    return @"바로 연결";
+    return @"직접 연결";
 }
 
 - (void) shadowConnectHost:(TemporaryHost*)host view:(UIView*)view {
@@ -596,13 +596,13 @@ static NSMutableSet* hostList;
         BOOL tailnet = up || [ShadowHelper isTailnetUp];
         NSString* message;
         if (ping == 403) {
-            message = @"집 PC 도우미가 이 기기를 내 기기로 보지 않습니다.\n할 일: 폰과 집 PC 가 같은 Tailscale 계정인지 확인";
+            message = @"집 PC 도우미가 이 기기를 내 기기로 인식하지 못했습니다.\n할 일: 폰과 집 PC가 같은 Tailscale 계정인지 확인";
         }
         else if (!tailnet) {
-            message = @"폰의 Tailscale 이 꺼져 있어 집 PC 에 닿지 않습니다.\n할 일: Tailscale 앱에서 연결을 켠 뒤 다시 시도";
+            message = @"폰의 Tailscale이 꺼져 있어 집 PC에 연결할 수 없습니다.\n할 일: Tailscale 앱에서 연결을 켠 뒤 다시 시도";
         }
         else {
-            message = @"집 PC 가 10초 안에 답하지 않았습니다. 꺼져 있거나 잠들었을 수 있습니다.\n할 일: 집 PC 전원과 Tailscale 을 확인한 뒤 다시 시도";
+            message = @"집 PC가 10초 안에 답하지 않았습니다. 꺼져 있거나 잠들었을 수 있습니다.\n할 일: 집 PC 전원과 Tailscale을 확인한 뒤 다시 시도";
         }
         [self shadowUI:^{
             if (run == self->_shadowRun) {
@@ -657,7 +657,7 @@ static NSMutableSet* hostList;
     if (host.state != StateOnline) {
         [self shadowUI:^{
             if (run == self->_shadowRun) {
-                [self shadowBlockAt:2 message:@"Apollo 가 켜졌지만 화면 서버가 답하지 않습니다.\n할 일: 잠시 뒤 다시 시도"];
+                [self shadowBlockAt:2 message:@"Apollo가 켜졌지만 화면 전송이 응답하지 않습니다.\n할 일: 잠시 뒤 다시 시도"];
             }
         }];
         return;
@@ -670,7 +670,7 @@ static NSMutableSet* hostList;
         }
         BOOL paired = host.pairState == PairStatePaired;
         [self->_shadowView setStep:2 state:ShadowStepDone detail:@"Apollo 켜짐"];
-        [self->_shadowView setStep:3 state:paired ? ShadowStepDone : ShadowStepRunning detail:paired ? @"짝지음" : @"처음 한 번"];
+        [self->_shadowView setStep:3 state:paired ? ShadowStepDone : ShadowStepRunning detail:paired ? @"등록됨" : @"처음 한 번 등록"];
         if (paired) {
             [self->_shadowView setStep:4 state:ShadowStepRunning detail:nil];
         }
@@ -708,7 +708,7 @@ static NSMutableSet* hostList;
         self->_shadowPairing = YES;
         attempt = ++self->_shadowPairAttempt;
         [self->_shadowView setStep:3 state:ShadowStepRunning detail:[NSString stringWithFormat:@"PIN %@", PIN]];
-        [self->_shadowView showMessage:@"PIN 을 집 PC 로 보내는 중"];
+        [self->_shadowView showMessage:@"PIN을 집 PC로 보내는 중"];
     });
 
     [ShadowHelper sendPairingPin:PIN forHost:host completion:^(BOOL entered, NSString* message) {
@@ -716,16 +716,16 @@ static NSMutableSet* hostList;
             return;
         }
         if (entered) {
-            [self->_shadowView showMessage:@"집 PC 가 PIN 을 받음. 짝짓기 마무리 중"];
+            [self->_shadowView showMessage:@"집 PC가 PIN을 받음. 기기 등록 마무리 중"];
         }
         else {
-            [self->_shadowView showMessage:[NSString stringWithFormat:@"%@\n집 PC 도우미 화면에 PIN %@ 를 직접 넣어도 됩니다", message, PIN]];
+            [self->_shadowView showMessage:[NSString stringWithFormat:@"%@\n집 PC 도우미 화면에 PIN %@를 직접 넣어도 됩니다", message, PIN]];
         }
     }];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (run == self->_shadowRun && attempt == self->_shadowPairAttempt && self->_shadowActive && self->_shadowPairing) {
-            [self shadowBlockAt:3 message:[NSString stringWithFormat:@"60초 안에 짝짓기가 끝나지 않았습니다.\n할 일: 집 PC 도우미 화면에 PIN %@ 를 넣거나 다시 시도", PIN]];
+            [self shadowBlockAt:3 message:[NSString stringWithFormat:@"60초 안에 기기 등록이 끝나지 않았습니다.\n할 일: 집 PC 도우미 화면에 PIN %@를 넣거나 다시 시도", PIN]];
         }
     });
 }
@@ -738,8 +738,8 @@ static NSMutableSet* hostList;
         // A pairing that was abandoned earlier makes Apollo fail the next attempt once
         // ("Out of order call to getservercert"); the attempt after that works.
         _shadowPairTries++;
-        [_shadowView setStep:3 state:ShadowStepRunning detail:@"한 번 더"];
-        [_shadowView showMessage:@"첫 짝짓기가 실패해 한 번 더 시도합니다"];
+        [_shadowView setStep:3 state:ShadowStepRunning detail:@"등록 다시 시도"];
+        [_shadowView showMessage:@"첫 기기 등록이 실패해 다시 시도합니다"];
         TemporaryHost* host = _shadowHost;
         UIView* view = _shadowTapView;
         NSInteger run = _shadowRun;
@@ -753,7 +753,7 @@ static NSMutableSet* hostList;
         return;
     }
 
-    [self shadowBlockAt:3 message:[NSString stringWithFormat:@"짝짓기 실패: %@\n할 일: 다시 시도", message]];
+    [self shadowBlockAt:3 message:[NSString stringWithFormat:@"기기 등록 실패: %@\n할 일: 다시 시도", message]];
 }
 
 - (void) shadowLaunchFromHost:(TemporaryHost*)host {
@@ -977,7 +977,7 @@ static NSMutableSet* hostList;
         }]];
     }
 #endif
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:[ShadowHelper gameMode] ? @"지금 게임 모드: 업무 모드로 바꾸기" : @"지금 업무 모드: 게임 모드로 바꾸기"
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:[ShadowHelper gameMode] ? @"작업 모드로 바꾸기 (지금 게임 모드)" : @"게임 모드로 바꾸기 (지금 작업 모드)"
                                                        style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [ShadowHelper setGameMode:![ShadowHelper gameMode]];
     }]];
@@ -1002,7 +1002,7 @@ static NSMutableSet* hostList;
 
 - (void) addHostClicked {
     Log(LOG_D, @"Clicked add host");
-    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"집 PC 추가" message:@"집 PC 의 Tailscale 이름을 넣으세요. 짧은 이름이면 Shadow 가 전체 이름으로 바꿔 저장합니다" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"집 PC 추가" message:@"집 PC의 Tailscale 이름을 넣으세요. 짧은 이름이면 Shadow가 전체 이름으로 바꿔 저장합니다" preferredStyle:UIAlertControllerStyleAlert];
     [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         NSString* hostAddress = [((UITextField*)[[alertController textFields] objectAtIndex:0]).text trim];

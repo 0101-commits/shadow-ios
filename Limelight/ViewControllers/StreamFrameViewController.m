@@ -405,7 +405,7 @@
 
 - (void) shadowShowStreamMenu {
     UIAlertController* menu = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:@"잠깐 나가기는 집 PC 의 앱을 그대로 두고, 끝내기는 닫습니다"
+                                                                  message:@"잠깐 나가기는 집 PC에서 실행 중인 앱을 그대로 두고, 끝내기는 닫습니다"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:@"키 보내기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [self shadowShowKeyMenu];
@@ -558,7 +558,7 @@ static CFAbsoluteTime shadowLastReconnect;
     Log(LOG_I, @"Shadow: connection dropped, reconnecting (%d/2)", shadowReconnectCount);
 
     _stageLabel.hidden = NO;
-    [_stageLabel setText:[NSString stringWithFormat:@"연결이 끊겨 다시 잇는 중 (%d/2)", shadowReconnectCount]];
+    [_stageLabel setText:[NSString stringWithFormat:@"연결이 끊겨 다시 연결하는 중 (%d/2)", shadowReconnectCount]];
     [_stageLabel sizeToFit];
     _stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2);
     [self.view bringSubviewToFront:_stageLabel];
