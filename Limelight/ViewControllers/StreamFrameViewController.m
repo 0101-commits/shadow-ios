@@ -387,6 +387,10 @@
     if (self.presentedViewController != nil) {
         return;
     }
+    // Shadow: a short brush on the edge is not a swipe
+    if ([recognizer translationInView:self.view].x < 40) {
+        return;
+    }
     Log(LOG_I, @"User swiped from the left edge");
     [self shadowShowStreamMenu];
 }

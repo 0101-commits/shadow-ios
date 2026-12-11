@@ -822,7 +822,8 @@ static NSMutableSet* hostList;
         [weakSelf shadowRetryHost:host view:view];
     };
     if (index == 0) {
-        ShadowConnectView* panel = _shadowView;
+        // Weak: the panel keeps this block, so a strong reference would never be freed
+        __weak ShadowConnectView* panel = _shadowView;
         [_shadowView showBlocked:message actionTitle:@"Tailscale 열기" action:^{
 #if !TARGET_OS_TV
             [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"tailscale://"] options:@{} completionHandler:nil];
