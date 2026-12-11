@@ -257,6 +257,11 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
     return [self send:@"POST" to:[self urlForHost:host path:@"/api/quit"] body:@{} timeout:8 json:nil];
 }
 
++ (NSInteger) quitAppAtAddress:(NSString*)addressPort {
+    NSString* name = [[Utils addressPortStringToAddress:addressPort] lowercaseString];
+    return [self send:@"POST" to:[self urlForName:name path:@"/api/quit"] body:@{} timeout:8 json:nil];
+}
+
 + (NSString*) fullNameForTypedAddress:(NSString*)typed {
     NSString* name = [[Utils addressPortStringToAddress:typed] lowercaseString];
     if (name.length == 0 || [name containsString:@"."] || [self isIPAddress:name]) {

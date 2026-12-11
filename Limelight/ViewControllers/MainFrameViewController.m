@@ -948,6 +948,10 @@ static NSMutableSet* hostList;
         }]];
     }
 #endif
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:[ShadowHelper gameMode] ? @"지금 게임 모드: 업무 모드로 바꾸기" : @"지금 업무 모드: 게임 모드로 바꾸기"
+                                                       style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [ShadowHelper setGameMode:![ShadowHelper gameMode]];
+    }]];
     [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Remove Host" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         [self->_discMan removeHostFromDiscovery:host];
         DataManager* dataMan = [[DataManager alloc] init];
@@ -969,13 +973,15 @@ static NSMutableSet* hostList;
 
 - (void) addHostClicked {
     Log(LOG_D, @"Clicked add host");
-    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"Add Host Manually" message:@"If Moonlight doesn't find your local gaming PC automatically,\nenter the IP address of your PC" preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"집 PC 추가" message:@"집 PC 의 Tailscale 이름을 넣으세요. 짧은 이름이면 Shadow 가 전체 이름으로 바꿔 저장합니다" preferredStyle:UIAlertControllerStyleAlert];
     [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         NSString* hostAddress = [((UITextField*)[[alertController textFields] objectAtIndex:0]).text trim];
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-                [self->_discMan discoverHost:hostAddress withCallback:^(TemporaryHost* host, NSString* error){
+                // Shadow: a short Tailscale name becomes the full name (VPN On Demand needs it)
+                NSString* fullAddress = [ShadowHelper fullNameForTypedAddress:hostAddress];
+                [self->_discMan discoverHost:fullAddress withCallback:^(TemporaryHost* host, NSString* error){
                     if (host != nil) {
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [self hideLoadingFrame:^{
@@ -1043,6 +1049,16 @@ static NSMutableSet* hostList;
 #endif
     
     _streamConfig.bitRate = [streamSettings.bitrate intValue];
+
+    // Shadow: work mode keeps 60 fps and a moderate bitrate; game mode uses the settings as they are.
+    // Over a relay (DERP) the bitrate goes one step down.
+    if (![ShadowHelper gameMode]) {
+        _streamConfig.frameRate = MIN(_streamConfig.frameRate, 60);
+        _streamConfig.bitRate = MIN(_streamConfig.bitRate, 15000);
+    }
+    if ([ShadowHelper lastPathIsRelay]) {
+        _streamConfig.bitRate = MIN(_streamConfig.bitRate, 6000);
+    }
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
     _streamConfig.useFramePacing = streamSettings.useFramePacing;
@@ -1517,6 +1533,11 @@ static NSMutableSet* hostList;
     
     // Check for a pending shortcut action when appearing
     [self handlePendingShortcutAction];
+
+    // Shadow: the stream dropped and asked to connect again
+    if ([ShadowHelper takeReconnectRequest] && _selectedHost != nil && !_shadowActive) {
+        [self shadowConnectHost:_selectedHost view:self.view];
+    }
     
     [[NSNotificationCenter defaultCenter] addObserver: self
                                              selector: @selector(handleReturnToForeground)

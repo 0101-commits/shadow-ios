@@ -173,7 +173,9 @@ static const int LABEL_DY = 20;
 }
 
 - (void) updateContentsForHost:(TemporaryHost*)host {
-    _hostLabel.text = _host.name;
+    // Shadow: show that an app is still running on the host (a short exit keeps it running)
+    BOOL running = host.state == StateOnline && host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
+    _hostLabel.text = running ? [NSString stringWithFormat:@"%@ (실행 중)", _host.name] : _host.name;
     [_hostLabel sizeToFit];
     
     if (host.state == StateOnline) {

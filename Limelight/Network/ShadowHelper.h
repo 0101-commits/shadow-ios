@@ -41,6 +41,7 @@ typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 + (NSInteger) statusForHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
 + (NSInteger) prepareHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
 + (NSInteger) quitAppOnHost:(TemporaryHost*)host;
++ (NSInteger) quitAppAtAddress:(NSString*)addressPort;
 
 // Turns a short Tailscale name into the full MagicDNS name the helper reports
 // (VPN On Demand only reacts to full names). Returns the input when it can't.
