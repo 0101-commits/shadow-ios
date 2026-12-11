@@ -4,25 +4,86 @@
 //
 //  Talks to the "Shadow Host" helper that runs next to Apollo on the
 //  host PC (HTTP on port 47880, reached over Tailscale at the same
-//  address the user entered for the host).
+//  address the user entered for the host), and draws the connect panel
+//  that shows the automatic connection steps.
 //
 
+#import <UIKit/UIKit.h>
 #import "TemporaryHost.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 
 @interface ShadowHelper : NSObject
 
 // Sends the pairing PIN to the helper on a background queue so the user
 // does not have to type it. Retries for ~15 s while the host has no pending
 // pairing request yet. A newer call cancels an older one. Never blocks.
+// The completion runs on the main queue with the helper's reason on failure.
++ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host completion:(nullable ShadowPinResult)completion;
 + (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host;
++ (void) cancelPairing;
 
-// Asks the helper to start Apollo if it is stopped and waits for the
-// answer (up to ~35 s). Returns YES when the helper reports Apollo is
-// running. Returns NO quickly (~2 s) when no helper answers.
-// Blocking: never call on the main thread.
-+ (BOOL) prepareHost:(TemporaryHost*)host;
+// YES when a tunnel interface holds a Tailscale (100.64.0.0/10) address.
++ (BOOL) isTailnetUp;
 
-// Same request as prepareHost:, fire-and-forget.
-+ (void) prepareHostInBackground:(TemporaryHost*)host;
+// Looks the name up once so iOS VPN On Demand can switch Tailscale on. Blocking, short.
++ (void) touchName:(NSString*)name;
+
+// The host part of the address the user entered (no port).
++ (nullable NSString*) hostNameOf:(TemporaryHost*)host;
++ (BOOL) isIPAddress:(NSString*)name;
+
+// Blocking calls. Never on the main thread. They return the HTTP status, or 0 when
+// the helper could not be reached, and the parsed JSON body when there is one.
++ (NSInteger) pingHost:(TemporaryHost*)host timeout:(NSTimeInterval)timeout;
++ (NSInteger) statusForHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
++ (NSInteger) prepareHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
++ (NSInteger) quitAppOnHost:(TemporaryHost*)host;
+
+// Turns a short Tailscale name into the full MagicDNS name the helper reports
+// (VPN On Demand only reacts to full names). Returns the input when it can't.
++ (NSString*) fullNameForTypedAddress:(NSString*)typed;
+
+// "error" and "action" from a helper reply, as one Korean line for the screen.
++ (NSString*) messageFromJson:(nullable NSDictionary*)json fallback:(NSString*)fallback;
+
+// What the last connect learned about the route ("direct", "derp", "local", ...)
++ (void) setLastPath:(nullable NSString*)path;
++ (nullable NSString*) lastPath;
++ (BOOL) lastPathIsRelay;
+
+// Work or game mode (stored in user defaults).
++ (BOOL) gameMode;
++ (void) setGameMode:(BOOL)on;
+
+// Ask the main screen to connect again after the stream dropped.
++ (void) requestReconnect;
++ (BOOL) takeReconnectRequest;
 
 @end
+
+typedef NS_ENUM(NSInteger, ShadowStepState) {
+    ShadowStepWaiting,
+    ShadowStepRunning,
+    ShadowStepDone,
+    ShadowStepBlocked,
+};
+
+// The six automatic steps (network, host check, host ready, pairing, app, screen)
+// and, when one is stuck, the reason and one thing to do.
+@interface ShadowConnectView : UIView
+
+- (instancetype) initWithHostName:(NSString*)name;
+- (void) setStep:(NSInteger)index state:(ShadowStepState)state detail:(nullable NSString*)detail;
+- (void) showMessage:(nullable NSString*)message;
+- (void) showBlocked:(NSString*)message actionTitle:(nullable NSString*)title action:(nullable void (^)(void))action;
+- (void) presentInWindow;
+- (void) dismiss;
+
+@property (nonatomic, copy, nullable) void (^onCancel)(void);
+
+@end
+
+NS_ASSUME_NONNULL_END

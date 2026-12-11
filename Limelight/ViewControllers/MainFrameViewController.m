@@ -55,6 +55,15 @@
     NSArray* _sortedAppList;
     NSCache* _boxArtCache;
     bool _background;
+    // Shadow: automatic connect state
+    ShadowConnectView* _shadowView;
+    TemporaryHost* _shadowHost;
+    UIView* _shadowTapView;
+    BOOL _shadowActive;
+    BOOL _shadowBypass;
+    BOOL _shadowPairing;
+    int _shadowPairTries;
+    NSInteger _shadowRun;
 #if TARGET_OS_TV
     UITapGestureRecognizer* _menuRecognizer;
 #endif
@@ -62,6 +71,11 @@
 static NSMutableSet* hostList;
 
 - (void)startPairing:(NSString *)PIN {
+    if (_shadowActive) {
+        [self shadowStartPairing:PIN];
+        return;
+    }
+
     // Needs to be synchronous to ensure the alert is shown before any potential
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
@@ -99,6 +113,10 @@ static NSMutableSet* hostList;
 
 - (void)pairFailed:(NSString *)message {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_shadowActive && self->_shadowPairing) {
+            [self shadowPairFailed:message];
+            return;
+        }
         if (self->_pairAlert != nil) {
             [self->_pairAlert dismissViewControllerAnimated:YES completion:^{
                 [self displayPairingFailureDialog:message];
@@ -112,6 +130,13 @@ static NSMutableSet* hostList;
     dispatch_async(dispatch_get_main_queue(), ^{
         // Store the cert from pairing with the host
         self->_selectedHost.serverCert = serverCert;
+
+        if (self->_shadowActive) {
+            self->_shadowPairing = NO;
+            [self->_shadowView setStep:3 state:ShadowStepDone detail:@"처음 한 번 끝"];
+            [self->_shadowView setStep:4 state:ShadowStepRunning detail:nil];
+            [self->_shadowView showMessage:nil];
+        }
         
         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
         self->_pairAlert = nil;
@@ -165,7 +190,9 @@ static NSMutableSet* hostList;
             }
             
             [self updateAppsForHost:host];
-            [self hideLoadingFrame: nil];
+            [self hideLoadingFrame: ^{
+                [self shadowLaunchFromHost:host];
+            }];
         });
     }
     Log(LOG_I, @"Using cached app list: %d", usingCachedAppList);
@@ -180,6 +207,11 @@ static NSMutableSet* hostList;
         if (![appListResp isStatusOk] || [appListResp getAppList] == nil) {
             Log(LOG_W, @"Failed to get applist: %@", appListResp.statusMessage);
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_shadowActive && host == self->_shadowHost) {
+                    host.state = StateOffline;
+                    [self shadowBlockAt:4 message:[NSString stringWithFormat:@"집 PC 에서 앱 목록을 못 받았습니다: %@\n할 일: 다시 시도", appListResp.statusMessage]];
+                    return;
+                }
                 if (host != self->_selectedHost) {
                     [self hideLoadingFrame: nil];
                     return;
@@ -208,7 +240,9 @@ static NSMutableSet* hostList;
                 [self updateAppsForHost:host];
                 [self->_appManager stopRetrieving];
                 [self->_appManager retrieveAssetsFromHost:host];
-                [self hideLoadingFrame: nil];
+                [self hideLoadingFrame: ^{
+                    [self shadowLaunchFromHost:host];
+                }];
             });
         }
     });
@@ -335,16 +369,16 @@ static NSMutableSet* hostList;
     // This shows the context menu with wake, delete, etc. rather
     // than just hanging for a while and failing as we would in this
     // code path.
-    if (host.state != StateOnline && view != nil) {
-        // Shadow: let the Shadow Host helper start Apollo first. Falls back to
-        // the menu above when no helper answers.
-        [self shadowPrepareHost:host view:view];
+    // Shadow: a tap runs the automatic steps first (network, helper, Apollo) and comes back here
+    if (view != nil && !_shadowActive && !_shadowBypass) {
+        [self shadowConnectHost:host view:view];
         return;
     }
+    _shadowBypass = NO;
 
-    // Shadow: make sure Apollo is running before we talk to it (no-op when it is)
-    if (view != nil) {
-        [ShadowHelper prepareHostInBackground:host];
+    if (host.state != StateOnline && view != nil && !_shadowActive) {
+        [self hostLongClicked:host view:view];
+        return;
     }
 
     Log(LOG_D, @"Clicked host: %@", host.name);
@@ -378,6 +412,10 @@ static NSMutableSet* hostList;
             // Don't bother polling if the server is already offline
             if (host.state == StateOffline) {
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self->_shadowActive && host == self->_shadowHost) {
+                        [self shadowBlockAt:1 message:@"집 PC 가 꺼진 것으로 보입니다.\n할 일: 다시 시도"];
+                        return;
+                    }
                     [self hideLoadingFrame:^{
                         [self showHostSelectionView];
                     }];
@@ -397,6 +435,11 @@ static NSMutableSet* hostList;
             if (![serverInfoResp isStatusOk]) {
                 Log(LOG_W, @"Failed to get server info: %@", serverInfoResp.statusMessage);
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self->_shadowActive && host == self->_shadowHost) {
+                        host.state = StateOffline;
+                        [self shadowBlockAt:2 message:[NSString stringWithFormat:@"Apollo 에 연결하지 못했습니다: %@\n할 일: 다시 시도", serverInfoResp.statusMessage]];
+                        return;
+                    }
                     if (host != self->_selectedHost) {
                         [self hideLoadingFrame:nil];
                         return;
@@ -447,32 +490,356 @@ static NSMutableSet* hostList;
     }];
 }
 
-// Shadow: a host that is offline (or not checked yet) was tapped. Ask the
-// Shadow Host helper to start Apollo, check the host again and carry on as a
-// normal tap. Without a helper, show Moonlight's usual offline menu.
-- (void) shadowPrepareHost:(TemporaryHost *)host view:(UIView *)view {
-    [self showLoadingFrame: ^{
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            BOOL online = NO;
-            if ([ShadowHelper prepareHost:host]) {
-                [self->_discMan pauseDiscoveryForHost:host];
-                DiscoveryWorker* worker = [[DiscoveryWorker alloc] initWithHost:host uniqueId:[IdManager getUniqueId]];
-                [worker discoverHost];
-                [self->_discMan resumeDiscoveryForHost:host];
-                online = host.state == StateOnline;
-            }
+#pragma mark - Shadow automatic connect
 
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self hideLoadingFrame: ^{
-                    if (online) {
-                        [self hostClicked:host view:view];
-                    }
-                    else {
-                        [self hostLongClicked:host view:view];
-                    }
+// A tap on a host runs these steps: 1 network (Tailscale), 2 host check (helper),
+// 3 host ready (Apollo), 4 pairing (first time only), 5 app (Desktop or the running
+// one), 6 screen. When a step is stuck the panel shows why and one thing to do.
+// Limits come from the 12-10 measurements (2 to 3 times what they took).
+
+- (void) shadowUI:(void (^)(void))block {
+    dispatch_async(dispatch_get_main_queue(), block);
+}
+
+- (NSString*) shadowPathText:(NSString*)path {
+    NSString* p = [path lowercaseString];
+    if (p.length == 0 || [p isEqualToString:@"?"]) {
+        return @"도우미 응답";
+    }
+    if ([p containsString:@"derp"] || [p containsString:@"relay"]) {
+        return @"중계로 연결";
+    }
+    if ([p isEqualToString:@"local"]) {
+        return @"같은 PC";
+    }
+    return @"바로 연결";
+}
+
+- (void) shadowConnectHost:(TemporaryHost*)host view:(UIView*)view {
+    NSInteger run = ++_shadowRun;
+    _shadowActive = YES;
+    _shadowPairing = NO;
+    _shadowPairTries = 0;
+    _shadowHost = host;
+    _shadowTapView = view;
+
+    [_shadowView dismiss];
+    _shadowView = [[ShadowConnectView alloc] initWithHostName:host.name];
+    __weak MainFrameViewController* weakSelf = self;
+    _shadowView.onCancel = ^{
+        [weakSelf shadowStop];
+    };
+    [_shadowView presentInWindow];
+    [_shadowView setStep:0 state:ShadowStepRunning detail:nil];
+
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [self shadowRunSteps:host view:view run:run];
+    });
+}
+
+// Background thread
+- (void) shadowRunSteps:(TemporaryHost*)host view:(UIView*)view run:(NSInteger)run {
+    NSString* name = [ShadowHelper hostNameOf:host];
+
+    // 1. Network: VPN On Demand switches Tailscale on when a full *.ts.net name is looked up
+    BOOL up = [ShadowHelper isTailnetUp];
+    for (int i = 0; !up && i < 20 && run == _shadowRun; i++) {
+        if (i % 4 == 0) {
+            [ShadowHelper touchName:name];
+        }
+        usleep(500 * 1000);
+        up = [ShadowHelper isTailnetUp];
+    }
+    if (run != _shadowRun) {
+        return;
+    }
+    [self shadowUI:^{
+        if (run != self->_shadowRun) {
+            return;
+        }
+        [self->_shadowView setStep:0 state:up ? ShadowStepDone : ShadowStepRunning detail:up ? @"Tailscale 켜짐" : @"Tailscale 확인 중"];
+        [self->_shadowView setStep:1 state:ShadowStepRunning detail:nil];
+    }];
+
+    // 2. Host check: the helper should answer within 10 s
+    NSInteger ping = 0;
+    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (run == _shadowRun && [deadline timeIntervalSinceNow] > 0) {
+        ping = [ShadowHelper pingHost:host timeout:2.5];
+        if (ping == 200 || ping == 403) {
+            break;
+        }
+        [ShadowHelper touchName:name];
+        sleep(1);
+    }
+    if (run != _shadowRun) {
+        return;
+    }
+    if (ping != 200) {
+        if (ping == 0 && host.state == StateOnline) {
+            // A plain Moonlight host without the helper: go on the usual way
+            [self shadowUI:^{
+                if (run != self->_shadowRun) {
+                    return;
+                }
+                [self shadowFinishQuietly];
+                self->_shadowBypass = YES;
+                [self hostClicked:host view:view];
+            }];
+            return;
+        }
+        BOOL tailnet = up || [ShadowHelper isTailnetUp];
+        NSString* message;
+        if (ping == 403) {
+            message = @"집 PC 도우미가 이 기기를 내 기기로 보지 않습니다.\n할 일: 폰과 집 PC 가 같은 Tailscale 계정인지 확인";
+        }
+        else if (!tailnet) {
+            message = @"폰의 Tailscale 이 꺼져 있어 집 PC 에 닿지 않습니다.\n할 일: Tailscale 앱에서 연결을 켠 뒤 다시 시도";
+        }
+        else {
+            message = @"집 PC 가 10초 안에 답하지 않았습니다. 꺼져 있거나 잠들었을 수 있습니다.\n할 일: 집 PC 전원과 Tailscale 을 확인한 뒤 다시 시도";
+        }
+        [self shadowUI:^{
+            if (run == self->_shadowRun) {
+                [self shadowBlockAt:tailnet ? 1 : 0 message:message];
+            }
+        }];
+        return;
+    }
+
+    // Route and full name from the helper
+    NSDictionary* status = nil;
+    [ShadowHelper statusForHost:host json:&status];
+    NSDictionary* me = [status[@"me"] isKindOfClass:[NSDictionary class]] ? status[@"me"] : nil;
+    NSString* path = [me[@"path"] isKindOfClass:[NSString class]] ? me[@"path"] : nil;
+    NSString* dns = [status[@"dns"] isKindOfClass:[NSString class]] ? [status[@"dns"] lowercaseString] : nil;
+    [ShadowHelper setLastPath:path];
+    [self shadowUI:^{
+        if (run != self->_shadowRun) {
+            return;
+        }
+        [self->_shadowView setStep:0 state:ShadowStepDone detail:@"Tailscale 켜짐"];
+        [self->_shadowView setStep:1 state:ShadowStepDone detail:[self shadowPathText:path]];
+        [self->_shadowView setStep:2 state:ShadowStepRunning detail:nil];
+        [self shadowUseFullName:dns forHost:host];
+    }];
+
+    // 3. Host ready: the helper starts Apollo when it is stopped
+    NSDictionary* prep = nil;
+    NSInteger prepared = [ShadowHelper prepareHost:host json:&prep];
+    if (run != _shadowRun) {
+        return;
+    }
+    if (prepared != 200) {
+        NSString* message = [ShadowHelper messageFromJson:prep
+                                                 fallback:prepared == 0 ? @"집 PC 도우미가 35초 안에 답하지 않았습니다.\n할 일: 다시 시도"
+                                                                        : [NSString stringWithFormat:@"집 PC 준비 실패(HTTP %ld)", (long)prepared]];
+        [self shadowUI:^{
+            if (run == self->_shadowRun) {
+                [self shadowBlockAt:2 message:message];
+            }
+        }];
+        return;
+    }
+
+    [_discMan pauseDiscoveryForHost:host];
+    DiscoveryWorker* worker = [[DiscoveryWorker alloc] initWithHost:host uniqueId:[IdManager getUniqueId]];
+    [worker discoverHost];
+    [_discMan resumeDiscoveryForHost:host];
+    if (run != _shadowRun) {
+        return;
+    }
+    if (host.state != StateOnline) {
+        [self shadowUI:^{
+            if (run == self->_shadowRun) {
+                [self shadowBlockAt:2 message:@"Apollo 가 켜졌지만 화면 서버가 답하지 않습니다.\n할 일: 잠시 뒤 다시 시도"];
+            }
+        }];
+        return;
+    }
+
+    // 4 and 5 go through the usual Moonlight path (pairing, app list), which ends in shadowLaunchFromHost:
+    [self shadowUI:^{
+        if (run != self->_shadowRun) {
+            return;
+        }
+        BOOL paired = host.pairState == PairStatePaired;
+        [self->_shadowView setStep:2 state:ShadowStepDone detail:@"Apollo 켜짐"];
+        [self->_shadowView setStep:3 state:paired ? ShadowStepDone : ShadowStepRunning detail:paired ? @"짝지음" : @"처음 한 번"];
+        if (paired) {
+            [self->_shadowView setStep:4 state:ShadowStepRunning detail:nil];
+        }
+        [self hostClicked:host view:view];
+    }];
+}
+
+// VPN On Demand only reacts to full MagicDNS names, so keep the host under its full name.
+- (void) shadowUseFullName:(NSString*)dns forHost:(TemporaryHost*)host {
+    NSString* name = [ShadowHelper hostNameOf:host];
+    if (dns.length == 0 || name.length == 0 || [name containsString:@"."] || [ShadowHelper isIPAddress:name]) {
+        return;
+    }
+    if (![dns hasPrefix:[name stringByAppendingString:@"."]]) {
+        return;
+    }
+    NSString* current = host.address;
+    NSRange addressRange, portRange;
+    if (current != nil && [Utils parseAddressPortString:current address:&addressRange port:&portRange] && portRange.location != NSNotFound) {
+        host.address = [Utils addressAndPortToAddressPortString:dns port:[Utils addressPortStringToPort:current]];
+    }
+    else {
+        host.address = dns;
+    }
+    Log(LOG_I, @"Shadow: host saved under its full name");
+    [[[DataManager alloc] init] updateHost:host];
+}
+
+- (void) shadowStartPairing:(NSString*)PIN {
+    NSInteger run = _shadowRun;
+    TemporaryHost* host = _shadowHost;
+    // Called on the pairing thread; the panel lives on the main thread
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        self->_shadowPairing = YES;
+        [self->_shadowView setStep:3 state:ShadowStepRunning detail:[NSString stringWithFormat:@"PIN %@", PIN]];
+        [self->_shadowView showMessage:@"PIN 을 집 PC 로 보내는 중"];
+    });
+
+    [ShadowHelper sendPairingPin:PIN forHost:host completion:^(BOOL entered, NSString* message) {
+        if (run != self->_shadowRun || !self->_shadowPairing) {
+            return;
+        }
+        if (entered) {
+            [self->_shadowView showMessage:@"집 PC 가 PIN 을 받음. 짝짓기 마무리 중"];
+        }
+        else {
+            [self->_shadowView showMessage:[NSString stringWithFormat:@"%@\n집 PC 도우미 화면에 PIN %@ 를 직접 넣어도 됩니다", message, PIN]];
+        }
+    }];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (run == self->_shadowRun && self->_shadowActive && self->_shadowPairing) {
+            [self shadowBlockAt:3 message:[NSString stringWithFormat:@"60초 안에 짝짓기가 끝나지 않았습니다.\n할 일: 집 PC 도우미 화면에 PIN %@ 를 넣거나 다시 시도", PIN]];
+        }
+    });
+}
+
+- (void) shadowPairFailed:(NSString*)message {
+    _shadowPairing = NO;
+    [_discMan startDiscovery];
+
+    if (_shadowPairTries < 1) {
+        // A pairing that was abandoned earlier makes Apollo fail the next attempt once
+        // ("Out of order call to getservercert"); the attempt after that works.
+        _shadowPairTries++;
+        [_shadowView setStep:3 state:ShadowStepRunning detail:@"한 번 더"];
+        [_shadowView showMessage:@"첫 짝짓기가 실패해 한 번 더 시도합니다"];
+        TemporaryHost* host = _shadowHost;
+        UIView* view = _shadowTapView;
+        NSInteger run = _shadowRun;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (run == self->_shadowRun && self->_shadowActive) {
+                [self hideLoadingFrame:^{
+                    [self hostClicked:host view:view];
                 }];
-            });
+            }
         });
+        return;
+    }
+
+    [self shadowBlockAt:3 message:[NSString stringWithFormat:@"짝짓기 실패: %@\n할 일: 다시 시도", message]];
+}
+
+- (void) shadowLaunchFromHost:(TemporaryHost*)host {
+    if (!_shadowActive || host != _shadowHost) {
+        return;
+    }
+
+    TemporaryApp* app = [self findRunningApp:host];
+    BOOL resume = app != nil;
+    if (app == nil) {
+        for (TemporaryApp* candidate in host.appList) {
+            if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
+                app = candidate;
+                break;
+            }
+        }
+    }
+    if (app == nil) {
+        // No Desktop entry on this host: leave the app grid on screen
+        [self shadowFinishQuietly];
+        return;
+    }
+
+    Log(LOG_I, @"Shadow: %@ %@", resume ? @"resuming" : @"launching", app.name);
+    [self shadowFinishQuietly];
+
+#if !TARGET_OS_TV
+    if (currentPosition != FrontViewPositionLeft) {
+        [[self revealViewController] revealToggleAnimated:NO];
+    }
+#endif
+    [_appManager stopRetrieving];
+    [self prepareToStreamApp:app];
+    [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+}
+
+- (void) shadowBlockAt:(NSInteger)index message:(NSString*)message {
+    if (!_shadowActive || _shadowView == nil) {
+        return;
+    }
+    [_shadowView setStep:index state:ShadowStepBlocked detail:nil];
+
+    TemporaryHost* host = _shadowHost;
+    UIView* view = _shadowTapView;
+    __weak MainFrameViewController* weakSelf = self;
+    void (^retry)(void) = ^{
+        [weakSelf shadowRetryHost:host view:view];
+    };
+    if (index == 0) {
+        ShadowConnectView* panel = _shadowView;
+        [_shadowView showBlocked:message actionTitle:@"Tailscale 열기" action:^{
+#if !TARGET_OS_TV
+            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"tailscale://"] options:@{} completionHandler:nil];
+#endif
+            [panel showBlocked:message actionTitle:@"다시 시도" action:retry];
+        }];
+    }
+    else {
+        [_shadowView showBlocked:message actionTitle:@"다시 시도" action:retry];
+    }
+    [self hideLoadingFrame:nil];
+}
+
+- (void) shadowRetryHost:(TemporaryHost*)host view:(UIView*)view {
+    [self shadowReset];
+    [self hideLoadingFrame:^{
+        [self shadowConnectHost:host view:view];
+    }];
+}
+
+// Ends the automatic steps without touching the screen behind the panel
+- (void) shadowFinishQuietly {
+    _shadowActive = NO;
+    _shadowPairing = NO;
+    [_shadowView dismiss];
+    _shadowView = nil;
+}
+
+- (void) shadowReset {
+    BOOL wasPairing = _shadowPairing;
+    _shadowRun++;
+    [ShadowHelper cancelPairing];
+    [self shadowFinishQuietly];
+    if (wasPairing) {
+        [_discMan startDiscovery];
+    }
+}
+
+// The panel's cancel or close button
+- (void) shadowStop {
+    [self shadowReset];
+    [self hideLoadingFrame:^{
+        [self showHostSelectionView];
     }];
 }
 
