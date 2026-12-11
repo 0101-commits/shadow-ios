@@ -859,7 +859,9 @@ static NSArray<NSString*>* composedCharacters(NSString* string) {
         if (event.keycode == 0) {
             // We found an unknown key, so send the entire string as UTF-8
             const char* utf8String = [text UTF8String];
-            LiSendUtf8TextEvent(utf8String, (int)strlen(utf8String));
+            if (utf8String != NULL) {
+                LiSendUtf8TextEvent(utf8String, (int)strlen(utf8String));
+            }
             return;
         }
     }

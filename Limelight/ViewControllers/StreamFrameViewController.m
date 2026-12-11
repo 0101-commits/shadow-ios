@@ -52,6 +52,7 @@
     NSTimer *_qualityTimer;
     NSInteger _qualityTicks;
     BOOL _pathRefreshing;
+    BOOL _leaving;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
@@ -230,8 +231,11 @@
             [_inactivityTimer invalidate];
             _inactivityTimer = nil;
         }
+        _leaving = YES;
         [_qualityTimer invalidate];
         _qualityTimer = nil;
+        [_statsUpdateTimer invalidate];
+        _statsUpdateTimer = nil;
         [[NSNotificationCenter defaultCenter] removeObserver:self];
     }
 }
@@ -316,6 +320,7 @@
     // Reset display mode back to default
     [self updatePreferredDisplayMode:NO];
 
+    _leaving = YES;
     [_qualityTimer invalidate];
     _qualityTimer = nil;
     
@@ -345,6 +350,7 @@
 - (void)inactiveTimerExpired:(NSTimer*)timer {
     Log(LOG_I, @"Terminating stream after inactivity");
 
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
     
     _inactivityTimer = nil;
@@ -368,6 +374,7 @@
         _inactivityTimer = nil;
     }
     
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
 }
 
@@ -401,11 +408,13 @@
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"잠깐 나가기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         Log(LOG_I, @"Shadow: short exit, the app keeps running on the host");
+        [ShadowHelper takeReconnectRequest];
         [self returnToMainFrame];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"끝내기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         Log(LOG_I, @"Shadow: end, closing the app on the host");
         NSString* name = [ShadowHelper streamHostName];
+        [ShadowHelper takeReconnectRequest];
         [self returnToMainFrame];
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             // Give the stream a moment to stop before the app closes
@@ -539,6 +548,9 @@ static CFAbsoluteTime shadowLastReconnect;
     }
     shadowReconnectCount++;
     shadowLastReconnect = now;
+    if (self.presentedViewController != nil) {
+        [self dismissViewControllerAnimated:NO completion:nil];
+    }
     Log(LOG_I, @"Shadow: connection dropped, reconnecting (%d/2)", shadowReconnectCount);
 
     _stageLabel.hidden = NO;
@@ -549,6 +561,10 @@ static CFAbsoluteTime shadowLastReconnect;
 
     [ShadowHelper requestReconnect];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // The user may have left in the meantime; that exit already cleared the request
+        if (self->_leaving) {
+            return;
+        }
         [self returnToMainFrame];
     });
     return YES;
@@ -558,6 +574,9 @@ static CFAbsoluteTime shadowLastReconnect;
 - (void) connectionStarted {
     Log(LOG_I, @"Connection started");
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_leaving) {
+            return;
+        }
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
         self->_stageLabel.hidden = YES;
@@ -657,6 +676,9 @@ static CFAbsoluteTime shadowLastReconnect;
         [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        if (self.presentedViewController != nil) {
+            [self dismissViewControllerAnimated:NO completion:nil];
+        }
         [self presentViewController:conTermAlert animated:YES completion:nil];
     });
 

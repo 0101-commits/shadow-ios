@@ -64,6 +64,7 @@
     BOOL _shadowPairing;
     int _shadowPairTries;
     NSInteger _shadowRun;
+    NSInteger _shadowPairAttempt;
 #if TARGET_OS_TV
     UITapGestureRecognizer* _menuRecognizer;
 #endif
@@ -210,6 +211,10 @@ static NSMutableSet* hostList;
                 if (self->_shadowActive && host == self->_shadowHost) {
                     host.state = StateOffline;
                     [self shadowBlockAt:4 message:[NSString stringWithFormat:@"집 PC 에서 앱 목록을 못 받았습니다: %@\n할 일: 다시 시도", appListResp.statusMessage]];
+                    return;
+                }
+                if (self.navigationController.viewControllers.count > 1) {
+                    // The stream already started from the cached list
                     return;
                 }
                 if (host != self->_selectedHost) {
@@ -696,10 +701,12 @@ static NSMutableSet* hostList;
 
 - (void) shadowStartPairing:(NSString*)PIN {
     NSInteger run = _shadowRun;
+    __block NSInteger attempt = 0;
     TemporaryHost* host = _shadowHost;
     // Called on the pairing thread; the panel lives on the main thread
     dispatch_sync(dispatch_get_main_queue(), ^{
         self->_shadowPairing = YES;
+        attempt = ++self->_shadowPairAttempt;
         [self->_shadowView setStep:3 state:ShadowStepRunning detail:[NSString stringWithFormat:@"PIN %@", PIN]];
         [self->_shadowView showMessage:@"PIN 을 집 PC 로 보내는 중"];
     });
@@ -717,7 +724,7 @@ static NSMutableSet* hostList;
     }];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (run == self->_shadowRun && self->_shadowActive && self->_shadowPairing) {
+        if (run == self->_shadowRun && attempt == self->_shadowPairAttempt && self->_shadowActive && self->_shadowPairing) {
             [self shadowBlockAt:3 message:[NSString stringWithFormat:@"60초 안에 짝짓기가 끝나지 않았습니다.\n할 일: 집 PC 도우미 화면에 PIN %@ 를 넣거나 다시 시도", PIN]];
         }
     });
@@ -790,6 +797,10 @@ static NSMutableSet* hostList;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         [ShadowHelper refreshPathForName:name timeout:2];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_shadowActive || self.navigationController.viewControllers.count > 1) {
+                // Another connect started meanwhile, or a stream is already on screen
+                return;
+            }
             [self prepareToStreamApp:app];
             [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
         });
@@ -800,6 +811,8 @@ static NSMutableSet* hostList;
     if (!_shadowActive || _shadowView == nil) {
         return;
     }
+    // A late pairing failure must not start the automatic retry behind this panel
+    _shadowPairing = NO;
     [_shadowView setStep:index state:ShadowStepBlocked detail:nil];
 
     TemporaryHost* host = _shadowHost;
@@ -1480,7 +1493,7 @@ static NSMutableSet* hostList;
         [_discMan startDiscovery];
         
         // This will refresh the applist when a paired host is selected
-        if (_selectedHost != nil && _selectedHost.pairState == PairStatePaired) {
+        if (_selectedHost != nil && _selectedHost.pairState == PairStatePaired && !_shadowActive) {
             [self hostClicked:_selectedHost view:nil];
         }
     }
