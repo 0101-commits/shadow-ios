@@ -779,8 +779,21 @@ static NSMutableSet* hostList;
     }
 #endif
     [_appManager stopRetrieving];
-    [self prepareToStreamApp:app];
-    [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+    if (![ShadowHelper lastPathIsRelay]) {
+        [self prepareToStreamApp:app];
+        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+        return;
+    }
+    // Shadow: the route was read right after Tailscale came up, when it often
+    // still goes through a relay. Read it once more before the bitrate is chosen.
+    NSString* name = [ShadowHelper hostNameOf:host];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+        [ShadowHelper refreshPathForName:name timeout:2];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self prepareToStreamApp:app];
+            [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+        });
+    });
 }
 
 - (void) shadowBlockAt:(NSInteger)index message:(NSString*)message {
@@ -898,6 +911,8 @@ static NSMutableSet* hostList;
     else if (host.pairState == PairStatePaired) {
         [longClickAlert addAction:[UIAlertAction actionWithTitle:@"View All Apps" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             self->_showHiddenApps = YES;
+            // Shadow: show the app grid instead of running the automatic steps
+            self->_shadowBypass = YES;
             [self hostClicked:host view:view];
         }]];
         
@@ -1016,6 +1031,8 @@ static NSMutableSet* hostList;
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
+    // Shadow: the stream address can be the LAN address; the helper needs the Tailscale name
+    [ShadowHelper setStreamHostName:[ShadowHelper hostNameOf:app.host]];
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
     _streamConfig.httpsPort = app.host.httpsPort;

@@ -41,7 +41,7 @@ typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 + (NSInteger) statusForHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
 + (NSInteger) prepareHost:(TemporaryHost*)host json:(NSDictionary* _Nullable * _Nullable)json;
 + (NSInteger) quitAppOnHost:(TemporaryHost*)host;
-+ (NSInteger) quitAppAtAddress:(NSString*)addressPort;
++ (NSInteger) quitAppForName:(nullable NSString*)name;
 
 // Turns a short Tailscale name into the full MagicDNS name the helper reports
 // (VPN On Demand only reacts to full names). Returns the input when it can't.
@@ -54,6 +54,15 @@ typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 + (void) setLastPath:(nullable NSString*)path;
 + (nullable NSString*) lastPath;
 + (BOOL) lastPathIsRelay;
+// Ask the helper for the route again (Tailscale often starts on a relay and
+// switches to a direct path a few seconds later). Keeps the last value when
+// the helper does not answer. Blocks: call it off the main thread.
++ (void) refreshPathForName:(nullable NSString*)name timeout:(NSTimeInterval)timeout;
+
+// Helper name of the host being streamed (set when a stream is prepared).
+// The stream address can be the LAN address, which the helper does not accept.
++ (void) setStreamHostName:(nullable NSString*)name;
++ (nullable NSString*) streamHostName;
 
 // Work or game mode (stored in user defaults).
 + (BOOL) gameMode;

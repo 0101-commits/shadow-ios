@@ -27,6 +27,7 @@ static const NSTimeInterval kPrepareTimeout = 35;
 
 static NSInteger pairGeneration;
 static NSString* lastPath;
+static NSString* streamHostName;
 static BOOL reconnectRequested;
 
 static NSString* const kGameModeKey = @"ShadowGameMode";
@@ -257,8 +258,7 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
     return [self send:@"POST" to:[self urlForHost:host path:@"/api/quit"] body:@{} timeout:8 json:nil];
 }
 
-+ (NSInteger) quitAppAtAddress:(NSString*)addressPort {
-    NSString* name = [[Utils addressPortStringToAddress:addressPort] lowercaseString];
++ (NSInteger) quitAppForName:(NSString*)name {
     return [self send:@"POST" to:[self urlForName:name path:@"/api/quit"] body:@{} timeout:8 json:nil];
 }
 
@@ -300,6 +300,30 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
 + (BOOL) lastPathIsRelay {
     NSString* path = [[self lastPath] lowercaseString];
     return [path containsString:@"derp"] || [path containsString:@"relay"];
+}
+
++ (void) refreshPathForName:(NSString*)name timeout:(NSTimeInterval)timeout {
+    NSDictionary* json = nil;
+    if ([self send:@"GET" to:[self urlForName:name path:@"/api/status"] body:nil timeout:timeout json:&json] != 200) {
+        return;
+    }
+    NSDictionary* me = [json[@"me"] isKindOfClass:[NSDictionary class]] ? json[@"me"] : nil;
+    NSString* path = [me[@"path"] isKindOfClass:[NSString class]] ? me[@"path"] : nil;
+    if (path.length > 0) {
+        [self setLastPath:path];
+    }
+}
+
++ (void) setStreamHostName:(NSString*)name {
+    @synchronized (self) {
+        streamHostName = [name copy];
+    }
+}
+
++ (NSString*) streamHostName {
+    @synchronized (self) {
+        return streamHostName;
+    }
 }
 
 + (BOOL) gameMode {

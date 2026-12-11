@@ -50,6 +50,8 @@
     CGSize _keyboardSize;
     UILabel *_qualityPill;
     NSTimer *_qualityTimer;
+    NSInteger _qualityTicks;
+    BOOL _pathRefreshing;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
@@ -228,6 +230,8 @@
             [_inactivityTimer invalidate];
             _inactivityTimer = nil;
         }
+        [_qualityTimer invalidate];
+        _qualityTimer = nil;
         [[NSNotificationCenter defaultCenter] removeObserver:self];
     }
 }
@@ -401,12 +405,15 @@
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"끝내기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         Log(LOG_I, @"Shadow: end, closing the app on the host");
-        NSString* address = self.streamConfig.host;
+        NSString* name = [ShadowHelper streamHostName];
         [self returnToMainFrame];
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             // Give the stream a moment to stop before the app closes
             sleep(1);
-            [ShadowHelper quitAppAtAddress:address];
+            NSInteger status = [ShadowHelper quitAppForName:name];
+            if (status != 200) {
+                Log(LOG_W, @"Shadow: helper did not close the app (HTTP %ld)", (long)status);
+            }
         });
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"계속 보기" style:UIAlertActionStyleCancel handler:nil]];
@@ -488,6 +495,21 @@
 }
 
 - (void) shadowUpdateQualityPill {
+    // Shadow: ask the helper for the route every 10 s (relay can turn direct mid-stream)
+    if (++_qualityTicks % 5 == 0 && !_pathRefreshing) {
+        _pathRefreshing = YES;
+        NSString* name = [ShadowHelper streamHostName];
+        __weak StreamFrameViewController* weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            [ShadowHelper refreshPathForName:name timeout:3];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                StreamFrameViewController* strongSelf = weakSelf;
+                if (strongSelf != nil) {
+                    strongSelf->_pathRefreshing = NO;
+                }
+            });
+        });
+    }
     uint32_t rtt = 0, variance = 0;
     BOOL haveRtt = LiGetEstimatedRttInfo(&rtt, &variance);
     BOOL relay = [ShadowHelper lastPathIsRelay];
