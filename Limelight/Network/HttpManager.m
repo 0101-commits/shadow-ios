@@ -281,7 +281,8 @@
                            config.gamepadMask, config.gamepadMask,
                            !config.multiController ? 1 : 0,
                            LiGetLaunchUrlQueryParameters()];
-    Log(LOG_I, @"Requesting: %@", urlString);
+    // Shadow: the full URL holds the stream key (rikey), so it is not logged
+    Log(LOG_I, @"Requesting: %@ for app %@", verb, config.appID);
     // This blocks while the app is launching
     return [self createRequestFromString:urlString timeout:LONG_TIMEOUT_SEC];
 }

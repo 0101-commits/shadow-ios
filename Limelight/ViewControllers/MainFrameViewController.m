@@ -81,7 +81,7 @@ static NSMutableSet* hostList;
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
         self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                               message:[NSString stringWithFormat:@"Shadow is entering this PIN on the host automatically. If pairing does not finish, enter it in the Shadow Host page or the host's web UI: %@", PIN]
+                                                               message:[NSString stringWithFormat:@"If this PC is reached over Tailscale, Shadow enters the PIN automatically. Otherwise, enter it in the Shadow Host page or the host's web UI: %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
         [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
@@ -684,7 +684,7 @@ static NSMutableSet* hostList;
     if (dns.length == 0 || name.length == 0 || [name containsString:@"."] || [ShadowHelper isIPAddress:name]) {
         return;
     }
-    if (![dns hasPrefix:[name stringByAppendingString:@"."]]) {
+    if (![ShadowHelper isFullName:dns ofName:name]) {
         return;
     }
     NSString* current = host.address;
