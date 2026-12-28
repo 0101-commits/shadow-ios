@@ -7,9 +7,11 @@
 //  address the user entered for the host), and draws the connect panel.
 //
 //  The PIN and the host address are never logged here.
+//  The PIN only goes to an address inside the user's own Tailscale network.
 //
 
 #import "ShadowHelper.h"
+#import "ShadowTailnet.h"
 #import "Utils.h"
 
 #include <ifaddrs.h>
@@ -31,6 +33,9 @@ static NSString* streamHostName;
 static BOOL reconnectRequested;
 
 static NSString* const kGameModeKey = @"ShadowGameMode";
+
+// Name of the interfaces iOS gives to VPN apps
+static const char* const kTunnelPrefix = "utun";
 
 @implementation ShadowHelper
 
@@ -132,6 +137,16 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
 
 #pragma mark - Pairing
 
+// The numeric Tailscale address of the PC, or nil when the name does not lead into
+// the user's own Tailscale network right now. Blocking (name lookup).
++ (NSString*) tailnetAddressOf:(NSString*)name {
+    char address[NI_MAXHOST];
+    if (name.length == 0 || !ShadowTailnetAddressOfName(name.UTF8String, kTunnelPrefix, address, sizeof(address))) {
+        return nil;
+    }
+    return [NSString stringWithUTF8String:address];
+}
+
 + (NSInteger) nextPairGeneration {
     @synchronized (self) {
         return ++pairGeneration;
@@ -154,7 +169,8 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
 
 + (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host completion:(ShadowPinResult)completion {
     NSInteger generation = [self nextPairGeneration];
-    NSURL* url = [self urlForHost:host path:@"/api/pair"];
+    NSString* name = [self hostNameOf:host];
+    NSString* active = host.activeAddress.length > 0 ? [Utils addressPortStringToAddress:host.activeAddress] : nil;
     void (^finish)(BOOL, NSString*) = ^(BOOL entered, NSString* message) {
         if (completion != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -164,7 +180,7 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
             });
         }
     };
-    if (url == nil || pin.length == 0) {
+    if (name.length == 0 || pin.length == 0) {
         finish(NO, @"집 PC 주소가 없음");
         return;
     }
@@ -176,8 +192,24 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
         // is shown, and Apollo takes the PIN only while that request is waiting.
         // Until then the helper answers 409, so keep trying for a while.
         while ([self isCurrentPairGeneration:generation]) {
+            // The PIN proves which PC is the right one, so it never leaves the user's own
+            // Tailscale network. Checked before every try, and the request goes to the
+            // checked address so that a second name lookup cannot lead somewhere else.
+            // Moonlight pairs with the active address, so that has to be the same PC.
+            BOOL tailnetUp = [self isTailnetUp];
+            NSString* address = [self tailnetAddressOf:name];
+            if (address == nil || ![address isEqualToString:[self tailnetAddressOf:active]]) {
+                if (!tailnetUp && [deadline timeIntervalSinceNow] > 0) {
+                    // The lookup itself may just have switched Tailscale on (VPN On Demand)
+                    sleep(1);
+                    continue;
+                }
+                Log(LOG_W, @"Shadow: host is not reached through Tailscale, PIN not sent");
+                finish(NO, @"Tailscale로 연결된 PC가 아니어서 PIN을 자동으로 보내지 않음");
+                return;
+            }
             NSDictionary* json = nil;
-            NSInteger status = [self send:@"POST" to:url body:@{@"pin": pin} timeout:5 json:&json];
+            NSInteger status = [self send:@"POST" to:[self urlForName:address path:@"/api/pair"] body:@{@"pin": pin} timeout:5 json:&json];
             if (status == 200) {
                 Log(LOG_I, @"Shadow: helper entered the pairing PIN");
                 finish(YES, nil);
@@ -205,12 +237,10 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
         if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET || (ifa->ifa_flags & IFF_UP) == 0) {
             continue;
         }
-        if (strncmp(ifa->ifa_name, "utun", 4) != 0) {
+        if (strncmp(ifa->ifa_name, kTunnelPrefix, strlen(kTunnelPrefix)) != 0) {
             continue;
         }
-        uint32_t addr = ntohl(((struct sockaddr_in*)ifa->ifa_addr)->sin_addr.s_addr);
-        // 100.64.0.0/10
-        if ((addr & 0xFFC00000) == 0x64400000) {
+        if (ShadowIsTailnetAddress(ifa->ifa_addr)) {
             found = YES;
             break;
         }
@@ -262,6 +292,10 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
     return [self send:@"POST" to:[self urlForName:name path:@"/api/quit"] body:@{} timeout:8 json:nil];
 }
 
++ (BOOL) isFullName:(NSString*)dns ofName:(NSString*)name {
+    return dns.length > 0 && name.length > 0 && ShadowIsFullNameOf(dns.UTF8String, name.UTF8String);
+}
+
 + (NSString*) fullNameForTypedAddress:(NSString*)typed {
     NSString* name = [[Utils addressPortStringToAddress:typed] lowercaseString];
     if (name.length == 0 || [name containsString:@"."] || [self isIPAddress:name]) {
@@ -273,7 +307,7 @@ static NSString* const kGameModeKey = @"ShadowGameMode";
         return typed;
     }
     NSString* dns = [json[@"dns"] isKindOfClass:[NSString class]] ? [json[@"dns"] lowercaseString] : nil;
-    if (dns.length == 0 || ![dns hasPrefix:[name stringByAppendingString:@"."]]) {
+    if (![self isFullName:dns ofName:name]) {
         return typed;
     }
     NSRange addressRange, portRange;

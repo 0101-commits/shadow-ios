@@ -7,12 +7,14 @@ on:
     branches: [master]
     paths-ignore: ["**.md"]
   pull_request:
-    branches: [master]
+    branches: [master, shadow-stage2]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
+# The build runs project code and tools, so it can only read the repository.
+# Writing the release is left to the short publish job below.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: shadow-ipa-${{ github.ref }}
@@ -22,13 +24,23 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      build: ${{ steps.package.outputs.build }}
+      min_os: ${{ steps.package.outputs.min_os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Xcode version
         run: xcodebuild -version && sw_vers
+
+      - name: Where the pairing PIN may go
+        run: |
+          cc -Wall -Wextra -Werror -o "$RUNNER_TEMP/shadow_tailnet_test" Tests/shadow_tailnet_test.c
+          "$RUNNER_TEMP/shadow_tailnet_test"
 
       - name: Build (unsigned)
         run: |
@@ -45,26 +57,61 @@ jobs:
           exit $status
 
       - name: Package Shadow.ipa
+        id: package
         run: |
           APP=$(find "$RUNNER_TEMP/Shadow.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
           test -n "$APP" || { ls -R "$RUNNER_TEMP/Shadow.xcarchive" | head -50; exit 1; }
           PB=/usr/libexec/PlistBuddy
           test "$($PB -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = "com.shadow.remote" || { echo "unexpected bundle id"; exit 1; }
           test "$($PB -c 'Print CFBundleDisplayName' "$APP/Info.plist")" = "Shadow" || { echo "unexpected display name"; exit 1; }
-          echo "APP_VERSION=$($PB -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" >> "$GITHUB_ENV"
-          echo "APP_BUILD=$($PB -c 'Print CFBundleVersion' "$APP/Info.plist")" >> "$GITHUB_ENV"
-          echo "MIN_OS=$($PB -c 'Print MinimumOSVersion' "$APP/Info.plist")" >> "$GITHUB_ENV"
+          echo "version=$($PB -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
+          echo "build=$($PB -c 'Print CFBundleVersion' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
+          echo "min_os=$($PB -c 'Print MinimumOSVersion' "$APP/Info.plist")" >> "$GITHUB_OUTPUT"
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qry Shadow.ipa Payload
           ls -la Shadow.ipa
           $PB -c 'Print CFBundleIdentifier' -c 'Print CFBundleShortVersionString' -c 'Print CFBundleVersion' -c 'Print MinimumOSVersion' "$APP/Info.plist"
 
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+
+      - name: Upload Shadow.ipa
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Shadow-ipa
+          path: Shadow.ipa
+          retention-days: 30
+
+  # Only for master: takes the finished file from the build job and puts it on the
+  # release the phone installs from. No checkout, no project code.
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Take Shadow.ipa from the build job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --name Shadow-ipa
+
       - name: SideStore source (source.json)
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         env:
           NOTE: ${{ github.event.head_commit.message || 'manual build' }}
           REPO: ${{ github.repository }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
+          APP_BUILD: ${{ needs.build.outputs.build }}
+          MIN_OS: ${{ needs.build.outputs.min_os }}
         run: |
           python3 - <<'PY'
           import datetime, json, os
@@ -101,23 +148,7 @@ jobs:
           print(json.dumps(source["apps"][0]["versions"][0], ensure_ascii=False))
           PY
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: build-log
-          path: ${{ runner.temp }}/build.log
-          retention-days: 7
-
-      - name: Upload Shadow.ipa
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: Shadow-ipa
-          path: Shadow.ipa
-          retention-days: 30
-
       - name: Publish to the "latest" release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

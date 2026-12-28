@@ -20,6 +20,8 @@ typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 // Sends the pairing PIN to the helper on a background queue so the user
 // does not have to type it. Retries for ~15 s while the host has no pending
 // pairing request yet. A newer call cancels an older one. Never blocks.
+// The PIN only goes to a PC reached through the user's own Tailscale network;
+// for any other address the completion says so and the user types the PIN.
 // The completion runs on the main queue with the helper's reason on failure.
 + (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host completion:(nullable ShadowPinResult)completion;
 + (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host;
@@ -46,6 +48,8 @@ typedef void (^ShadowPinResult)(BOOL entered, NSString* _Nullable message);
 // Turns a short Tailscale name into the full MagicDNS name the helper reports
 // (VPN On Demand only reacts to full names). Returns the input when it can't.
 + (NSString*) fullNameForTypedAddress:(NSString*)typed;
+// YES when dns is the full MagicDNS name (*.ts.net) of the PC with this short name.
++ (BOOL) isFullName:(nullable NSString*)dns ofName:(nullable NSString*)name;
 
 // "error" and "action" from a helper reply, as one Korean line for the screen.
 + (NSString*) messageFromJson:(nullable NSDictionary*)json fallback:(NSString*)fallback;
