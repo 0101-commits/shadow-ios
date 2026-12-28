@@ -13,6 +13,9 @@
 
 @interface HttpManager : NSObject <NSURLSessionDelegate>
 
+// Shadow: the address all requests of this manager go to, without the port
+@property (nonatomic, readonly) NSString* address;
+
 - (id) initWithHost:(TemporaryHost*) host;
 - (id) initWithAddress:(NSString*) hostAddressPortString httpsPort:(unsigned short) httpsPort serverCert:(NSData*) serverCert;
 - (void) setServerCert:(NSData*) serverCert;

@@ -42,6 +42,7 @@
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
+    NSString* _pairingAddress; // Shadow: where the running pairing request goes
     BOOL _showHiddenApps;
     NSString* _uniqueId;
     NSData* _clientCert;
@@ -66,7 +67,7 @@ static NSMutableSet* hostList;
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
         self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                               message:[NSString stringWithFormat:@"Shadow is entering this PIN on the host automatically. If pairing does not finish, enter it in the Shadow Host page or the host's web UI: %@", PIN]
+                                                               message:[NSString stringWithFormat:@"Over Tailscale, Shadow tries to enter this PIN on the PC automatically. If nothing happens within 15 seconds, enter it in the Shadow Host page or the host's web UI: %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
         [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
@@ -79,7 +80,7 @@ static NSMutableSet* hostList;
     });
 
     // Shadow: hand the PIN to the Shadow Host helper so nobody has to type it
-    [ShadowHelper sendPairingPin:PIN forHost:_selectedHost];
+    [ShadowHelper sendPairingPin:PIN forHost:_selectedHost pairingAddress:_pairingAddress];
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
@@ -431,6 +432,7 @@ static NSMutableSet* hostList;
                     Log(LOG_I, @"Trying to pair");
                     // Polling the server while pairing causes the server to screw up
                     [self->_discMan stopDiscoveryBlocking];
+                    self->_pairingAddress = hMan.address;
                     PairManager* pMan = [[PairManager alloc] initWithManager:hMan clientCert:self->_clientCert callback:self];
                     [self->_opQueue addOperation:pMan];
                 }
