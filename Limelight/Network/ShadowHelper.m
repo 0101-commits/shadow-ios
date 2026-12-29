@@ -7,14 +7,17 @@
 //  address the user entered for the host).
 //
 //  The PIN and the host address are never logged here.
+//  The PIN only goes to a PC that is reached over Tailscale (ShadowTailnet.h).
 //
 
 #import "ShadowHelper.h"
+#import "ShadowTailnet.h"
 #import "Utils.h"
 
 static const int kShadowHelperPort = 47880;
 
 // How long to keep offering the PIN while the host has no pending pairing request yet
+// (the text of the pairing dialog names this time)
 static const NSTimeInterval kPairRetryWindow = 15;
 
 // The helper waits up to ~20 s for Apollo to start before it answers
@@ -31,31 +34,39 @@ static NSInteger pairGeneration;
         NSURLSessionConfiguration* config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.HTTPCookieStorage = nil;
         config.URLCache = nil;
+        config.connectionProxyDictionary = @{}; // straight to the PC, not through a proxy set for the Wi-Fi
         session = [NSURLSession sessionWithConfiguration:config];
     });
     return session;
 }
 
-// The helper only accepts its own Tailscale name, MagicDNS name or Tailscale IP
-// in the Host header, so use the address the user typed for this host first.
-+ (NSURL*) urlForHost:(TemporaryHost*)host path:(NSString*)path {
++ (NSString*) hostNameOf:(TemporaryHost*)host {
     NSString* addressPort = host.address != nil ? host.address : host.activeAddress;
     if (addressPort.length == 0) {
         return nil;
     }
-
     NSString* address = [Utils addressPortStringToAddress:addressPort];
     if (address.length == 0) {
         return nil;
     }
+    return [address lowercaseString];
+}
 
-    address = [address lowercaseString];
+// The helper only accepts its own Tailscale name, MagicDNS name or Tailscale IP
+// in the Host header, so use the address the user typed for this host first.
++ (NSURL*) urlForName:(NSString*)address path:(NSString*)path {
+    if (address.length == 0) {
+        return nil;
+    }
     if ([address containsString:@":"]) {
         // IPv6 literal
         address = [NSString stringWithFormat:@"[%@]", address];
     }
-
     return [NSURL URLWithString:[NSString stringWithFormat:@"http://%@:%d%@", address, kShadowHelperPort, path]];
+}
+
++ (NSURL*) urlForHost:(TemporaryHost*)host path:(NSString*)path {
+    return [self urlForName:[self hostNameOf:host] path:path];
 }
 
 // Blocking. Returns the HTTP status code, or 0 when the helper could not be reached.
@@ -104,10 +115,10 @@ static NSInteger pairGeneration;
     }
 }
 
-+ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host {
++ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host pairingAddress:(NSString*)pairingAddress {
     NSInteger generation = [self nextPairGeneration];
-    NSURL* url = [self urlForHost:host path:@"/api/pair"];
-    if (url == nil || pin.length == 0) {
+    NSString* name = [self hostNameOf:host];
+    if (name.length == 0 || pin.length == 0) {
         return;
     }
 
@@ -118,7 +129,19 @@ static NSInteger pairGeneration;
         // is shown, and Apollo takes the PIN only while that request is waiting.
         // Until then the helper answers 409, so keep trying for a while.
         while ([self isCurrentPairGeneration:generation]) {
-            NSInteger status = [self send:@"POST" to:url body:@{@"pin": pin} timeout:5 json:nil];
+            // Checked before every try, and the request goes to the checked address so that
+            // a second name lookup cannot lead somewhere else.
+            char address[NI_MAXHOST];
+            if (!ShadowPairingTarget(name.UTF8String, pairingAddress.UTF8String, address, sizeof(address))) {
+                if ([deadline timeIntervalSinceNow] > 0) {
+                    // The lookup itself may just have switched Tailscale on (VPN On Demand)
+                    sleep(1);
+                    continue;
+                }
+                Log(LOG_W, @"Shadow: host is not reached through Tailscale, PIN not sent");
+                return;
+            }
+            NSInteger status = [self send:@"POST" to:[self urlForName:@(address) path:@"/api/pair"] body:@{@"pin": pin} timeout:5 json:nil];
             if (status == 200) {
                 Log(LOG_I, @"Shadow: helper entered the pairing PIN");
                 return;
