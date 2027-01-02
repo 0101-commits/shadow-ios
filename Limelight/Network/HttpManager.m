@@ -60,6 +60,7 @@
     
     NSString* address = [Utils addressPortStringToAddress:hostAddressPortString];
     unsigned short port = [Utils addressPortStringToPort:hostAddressPortString];
+    _address = address;
     
     // If this is an IPv6 literal, we must properly enclose it in brackets
     if ([address containsString:@":"]) {

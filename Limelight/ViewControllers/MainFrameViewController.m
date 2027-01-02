@@ -42,6 +42,7 @@
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
+    NSString* _pairingAddress; // Shadow: where the running pairing request goes
     BOOL _showHiddenApps;
     NSString* _uniqueId;
     NSData* _clientCert;
@@ -81,7 +82,7 @@ static NSMutableSet* hostList;
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
         self->_pairAlert = [UIAlertController alertControllerWithTitle:@"기기 등록"
-                                                               message:[NSString stringWithFormat:@"Tailscale로 연결된 PC면 Shadow가 PIN을 자동으로 넣습니다. 아니면 집 PC 도우미 화면에 이 PIN을 넣으세요: %@", PIN]
+                                                               message:[NSString stringWithFormat:@"Tailscale로 연결된 PC면 Shadow가 이 PIN을 자동으로 넣습니다. 15초 안에 아무 일이 없으면 집 PC 도우미 화면에 직접 넣으세요: %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
         [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
@@ -94,7 +95,7 @@ static NSMutableSet* hostList;
     });
 
     // Shadow: hand the PIN to the Shadow Host helper so nobody has to type it
-    [ShadowHelper sendPairingPin:PIN forHost:_selectedHost];
+    [ShadowHelper sendPairingPin:PIN forHost:_selectedHost pairingAddress:_pairingAddress completion:nil];
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
@@ -479,6 +480,7 @@ static NSMutableSet* hostList;
                     Log(LOG_I, @"Trying to pair");
                     // Polling the server while pairing causes the server to screw up
                     [self->_discMan stopDiscoveryBlocking];
+                    self->_pairingAddress = hMan.address;
                     PairManager* pMan = [[PairManager alloc] initWithManager:hMan clientCert:self->_clientCert callback:self];
                     [self->_opQueue addOperation:pMan];
                 }
@@ -711,7 +713,7 @@ static NSMutableSet* hostList;
         [self->_shadowView showMessage:@"PIN을 집 PC로 보내는 중"];
     });
 
-    [ShadowHelper sendPairingPin:PIN forHost:host completion:^(BOOL entered, NSString* message) {
+    [ShadowHelper sendPairingPin:PIN forHost:host pairingAddress:_pairingAddress completion:^(BOOL entered, NSString* message) {
         if (run != self->_shadowRun || !self->_shadowPairing) {
             return;
         }

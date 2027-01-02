@@ -7,7 +7,7 @@
 //  address the user entered for the host), and draws the connect panel.
 //
 //  The PIN and the host address are never logged here.
-//  The PIN only goes to an address inside the user's own Tailscale network.
+//  The PIN only goes to a PC that is reached over Tailscale (ShadowTailnet.h).
 //
 
 #import "ShadowHelper.h"
@@ -22,6 +22,7 @@
 static const int kShadowHelperPort = 47880;
 
 // How long to keep offering the PIN while the host has no pending pairing request yet
+// (the text of the pairing dialog names this time)
 static const NSTimeInterval kPairRetryWindow = 15;
 
 // The helper waits up to ~20 s for Apollo to start before it answers
@@ -34,9 +35,6 @@ static BOOL reconnectRequested;
 
 static NSString* const kGameModeKey = @"ShadowGameMode";
 
-// Name of the interfaces iOS gives to VPN apps
-static const char* const kTunnelPrefix = "utun";
-
 @implementation ShadowHelper
 
 + (NSURLSession*) session {
@@ -46,6 +44,7 @@ static const char* const kTunnelPrefix = "utun";
         NSURLSessionConfiguration* config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.HTTPCookieStorage = nil;
         config.URLCache = nil;
+        config.connectionProxyDictionary = @{}; // straight to the PC, not through a proxy set for the Wi-Fi
         session = [NSURLSession sessionWithConfiguration:config];
     });
     return session;
@@ -137,16 +136,6 @@ static const char* const kTunnelPrefix = "utun";
 
 #pragma mark - Pairing
 
-// The numeric Tailscale address of the PC, or nil when the name does not lead into
-// the user's own Tailscale network right now. Blocking (name lookup).
-+ (NSString*) tailnetAddressOf:(NSString*)name {
-    char address[NI_MAXHOST];
-    if (name.length == 0 || !ShadowTailnetAddressOfName(name.UTF8String, kTunnelPrefix, address, sizeof(address))) {
-        return nil;
-    }
-    return [NSString stringWithUTF8String:address];
-}
-
 + (NSInteger) nextPairGeneration {
     @synchronized (self) {
         return ++pairGeneration;
@@ -163,14 +152,9 @@ static const char* const kTunnelPrefix = "utun";
     [self nextPairGeneration];
 }
 
-+ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host {
-    [self sendPairingPin:pin forHost:host completion:nil];
-}
-
-+ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host completion:(ShadowPinResult)completion {
++ (void) sendPairingPin:(NSString*)pin forHost:(TemporaryHost*)host pairingAddress:(NSString*)pairingAddress completion:(ShadowPinResult)completion {
     NSInteger generation = [self nextPairGeneration];
     NSString* name = [self hostNameOf:host];
-    NSString* active = host.activeAddress.length > 0 ? [Utils addressPortStringToAddress:host.activeAddress] : nil;
     void (^finish)(BOOL, NSString*) = ^(BOOL entered, NSString* message) {
         if (completion != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -192,13 +176,11 @@ static const char* const kTunnelPrefix = "utun";
         // is shown, and Apollo takes the PIN only while that request is waiting.
         // Until then the helper answers 409, so keep trying for a while.
         while ([self isCurrentPairGeneration:generation]) {
-            // The PIN proves which PC is the right one, so it never leaves the user's own
-            // Tailscale network. Checked before every try, and the request goes to the
-            // checked address so that a second name lookup cannot lead somewhere else.
-            // Moonlight pairs with the active address, so that has to be the same PC.
+            // Checked before every try, and the request goes to the checked address so that
+            // a second name lookup cannot lead somewhere else.
             BOOL tailnetUp = [self isTailnetUp];
-            NSString* address = [self tailnetAddressOf:name];
-            if (address == nil || ![address isEqualToString:[self tailnetAddressOf:active]]) {
+            char address[NI_MAXHOST];
+            if (!ShadowPairingTarget(name.UTF8String, pairingAddress.UTF8String, address, sizeof(address))) {
                 if (!tailnetUp && [deadline timeIntervalSinceNow] > 0) {
                     // The lookup itself may just have switched Tailscale on (VPN On Demand)
                     sleep(1);
@@ -209,7 +191,7 @@ static const char* const kTunnelPrefix = "utun";
                 return;
             }
             NSDictionary* json = nil;
-            NSInteger status = [self send:@"POST" to:[self urlForName:address path:@"/api/pair"] body:@{@"pin": pin} timeout:5 json:&json];
+            NSInteger status = [self send:@"POST" to:[self urlForName:@(address) path:@"/api/pair"] body:@{@"pin": pin} timeout:5 json:&json];
             if (status == 200) {
                 Log(LOG_I, @"Shadow: helper entered the pairing PIN");
                 finish(YES, nil);
@@ -237,7 +219,7 @@ static const char* const kTunnelPrefix = "utun";
         if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET || (ifa->ifa_flags & IFF_UP) == 0) {
             continue;
         }
-        if (strncmp(ifa->ifa_name, kTunnelPrefix, strlen(kTunnelPrefix)) != 0) {
+        if (strncmp(ifa->ifa_name, SHADOW_TUNNEL_PREFIX, strlen(SHADOW_TUNNEL_PREFIX)) != 0) {
             continue;
         }
         if (ShadowIsTailnetAddress(ifa->ifa_addr)) {
