@@ -329,7 +329,15 @@
     [_statsUpdateTimer invalidate];
     _statsUpdateTimer = nil;
     
+    // Shadow: an open menu or question belongs to this screen and goes with it
+    [self shadowDismissOpenDialog];
     [self.navigationController popToRootViewControllerAnimated:YES];
+}
+
+- (void) shadowDismissOpenDialog {
+    if (self.presentedViewController != nil) {
+        [self dismissViewControllerAnimated:NO completion:nil];
+    }
 }
 
 // This will fire if the user opens control center or gets a low battery message
@@ -410,18 +418,10 @@
                                                                   message:@"잠깐 나가기는 집 PC에서 실행 중인 앱을 그대로 두고, 끝내기는 닫습니다"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:@"끝내기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
-        Log(LOG_I, @"Shadow: end, closing the app on the host");
-        NSString* name = [ShadowHelper streamHostName];
-        [ShadowHelper takeReconnectRequest];
-        [self returnToMainFrame];
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-            // Give the stream a moment to stop before the app closes
-            sleep(1);
-            NSInteger status = [ShadowHelper quitAppForName:name];
-            if (status != 200) {
-                Log(LOG_W, @"Shadow: helper did not close the app (HTTP %ld)", (long)status);
-            }
-        });
+        UIAlertController* confirm = [Utils confirmEndOfApp:self.streamConfig.appName action:@"끝내기" cancel:@"계속 보기" handler:^{
+            [self shadowEndStream];
+        }];
+        [self presentViewController:confirm animated:YES completion:nil];
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"키 보내기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [self shadowShowKeyBar];
@@ -433,6 +433,21 @@
     }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"계속 보기" style:UIAlertActionStyleCancel handler:nil]];
     [self shadowPresentSheet:menu];
+}
+
+- (void) shadowEndStream {
+    Log(LOG_I, @"Shadow: end, closing the app on the host");
+    NSString* name = [ShadowHelper streamHostName];
+    [ShadowHelper takeReconnectRequest];
+    [self returnToMainFrame];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        // Give the stream a moment to stop before the app closes
+        sleep(1);
+        NSInteger status = [ShadowHelper quitAppForName:name];
+        if (status != 200) {
+            Log(LOG_W, @"Shadow: helper did not close the app (HTTP %ld)", (long)status);
+        }
+    });
 }
 
 - (void) shadowSendKeys:(NSArray<NSNumber*>*)keys {
@@ -541,9 +556,7 @@ static CFAbsoluteTime shadowLastReconnect;
     }
     shadowReconnectCount++;
     shadowLastReconnect = now;
-    if (self.presentedViewController != nil) {
-        [self dismissViewControllerAnimated:NO completion:nil];
-    }
+    [self shadowDismissOpenDialog];
     Log(LOG_I, @"Shadow: connection dropped, reconnecting (%d/2)", shadowReconnectCount);
 
     _stageLabel.hidden = NO;
@@ -669,9 +682,7 @@ static CFAbsoluteTime shadowLastReconnect;
         [conTermAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
-        if (self.presentedViewController != nil) {
-            [self dismissViewControllerAnimated:NO completion:nil];
-        }
+        [self shadowDismissOpenDialog];
         [self presentViewController:conTermAlert animated:YES completion:nil];
     });
 
@@ -717,6 +728,7 @@ static CFAbsoluteTime shadowLastReconnect;
         [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        [self shadowDismissOpenDialog];
         [self presentViewController:alert animated:YES completion:nil];
     });
     
@@ -737,6 +749,7 @@ static CFAbsoluteTime shadowLastReconnect;
         [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        [self shadowDismissOpenDialog];
         [self presentViewController:alert animated:YES completion:nil];
     });
 }
