@@ -3,7 +3,7 @@
 This is a personal fork of Moonlight for iOS. It is not affiliated with the Moonlight project. It installs next to the official app (bundle id `com.shadow.remote`, display name "Shadow") and talks to the "Shadow Host" helper (port 47880) that runs next to the streaming host on the PC, reached over Tailscale at the address you added in the app.
 
 What changed:
-- Pairing: when Moonlight shows its pairing PIN, Shadow also sends the PIN to the helper, which enters it on the host. The PIN is only sent to a PC that is reached over your own Tailscale network. It is still shown, so it can be typed by hand otherwise.
+- Pairing: when Moonlight shows its pairing PIN, Shadow also sends the PIN to the helper, which enters it on the host. The PIN is only sent when the PC is reached over Tailscale (checked as: a VPN connection with an address in the Tailscale range). When the app finds the PC on the home network, it normally uses the home address first, also for a PC that was added with its Tailscale name, and then does not send the PIN. The PIN is still shown, so it can be typed by hand then, or if the helper is not there.
 - Prepare: tapping a host asks the helper to start the streaming host service if it is stopped. If the host was offline, Shadow waits for the helper, checks the host again and continues; without a helper you get Moonlight's usual offline menu.
 - Builds: `.github/workflows/shadow-ipa.yml` builds an unsigned `Shadow.ipa` (and a SideStore source) for signing with your own Apple ID.
 

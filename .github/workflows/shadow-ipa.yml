@@ -41,6 +41,13 @@ jobs:
         run: |
           cc -Wall -Wextra -Werror -o "$RUNNER_TEMP/shadow_tailnet_test" Tests/shadow_tailnet_test.c
           "$RUNNER_TEMP/shadow_tailnet_test"
+          # The app itself: it sends the PIN once, only to the address checked by the tested code,
+          # and no log line prints the PIN, the salt or a full request URL
+          helper=Limelight/Network/ShadowHelper.m
+          test "$(grep -c '/api/pair"' $helper)" = 1
+          grep -qF 'if (!ShadowPairingTarget(name.UTF8String, pairingAddress.UTF8String, address, sizeof(address))) {' $helper
+          grep -qF 'to:[self urlForName:@(address) path:@"/api/pair"]' $helper
+          if grep -rnEi --include='*.m' 'Log\(.*,.*(pin|salt|urlString) *[,)]' Limelight; then exit 1; fi
 
       - name: Build (unsigned)
         run: |

@@ -2,9 +2,9 @@
 //  ShadowTailnet.h
 //  Shadow
 //
-//  Decides whether an address belongs to the user's own Tailscale network and
-//  whether packets to it really leave through the tunnel. The pairing PIN is
-//  only sent to such an address.
+//  Decides where the pairing PIN may go: only to an address in the Tailscale
+//  range whose packets leave through a VPN connection that has an address in
+//  that range as well. (Another VPN app that uses the same range would count too.)
 //
 //  Plain C without app dependencies, so Tests/shadow_tailnet_test.c can check it.
 //
@@ -22,6 +22,9 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+// Name of the interfaces iOS gives to VPN apps
+#define SHADOW_TUNNEL_PREFIX "utun"
 
 // Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48.
 static inline bool ShadowIsTailnetAddress(const struct sockaddr* address) {
@@ -110,6 +113,12 @@ static inline bool ShadowTailnetAddressOfName(const char* name, const char* tunn
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
+    // A plain number stays as it is. On an IPv6-only mobile network (NAT64) the lookup
+    // could add a translated address to it, and that one is outside the Tailscale range.
+    struct in_addr number;
+    if (inet_pton(AF_INET, name, &number) == 1) {
+        hints.ai_flags = AI_NUMERICHOST;
+    }
     struct addrinfo* list = NULL;
     if (getaddrinfo(name, NULL, &hints, &list) != 0 || list == NULL) {
         return false;
@@ -134,8 +143,18 @@ static inline bool ShadowTailnetAddressOfName(const char* name, const char* tunn
     return ok;
 }
 
+// Writes the numeric address the pairing PIN may be sent to. The PIN proves which PC is the
+// right one, so the name the user typed and the address the pairing request goes to must
+// stand for the same PC. Blocking (name lookup).
+static inline bool ShadowPairingTarget(const char* typedName, const char* pairingAddress, char* out, size_t outLength) {
+    char pairing[NI_MAXHOST];
+    return ShadowTailnetAddressOfName(typedName, SHADOW_TUNNEL_PREFIX, out, outLength) &&
+           ShadowTailnetAddressOfName(pairingAddress, SHADOW_TUNNEL_PREFIX, pairing, sizeof(pairing)) &&
+           strcmp(out, pairing) == 0;
+}
+
 // A full MagicDNS name of the PC with this short name ("pc" -> "pc.<tailnet>.ts.net").
-// Names in other domains are never stored as the address of the PC.
+// A name the helper reports becomes the address of the PC only when it passes this check.
 static inline bool ShadowIsFullNameOf(const char* fullName, const char* shortName) {
     static const char suffix[] = ".ts.net";
     if (fullName == NULL || shortName == NULL || shortName[0] == '\0') {
