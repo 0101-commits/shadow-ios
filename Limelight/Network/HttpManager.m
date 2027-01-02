@@ -111,7 +111,7 @@
     if (!request.request) {
         if (request.response) {
             request.response.statusCode = EHOSTDOWN;
-            request.response.statusMessage = @"Host is unreachable";
+            request.response.statusMessage = @"집 PC가 응답하지 않음";
         }
         
         return;

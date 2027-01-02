@@ -26,6 +26,9 @@ FOUNDATION_EXPORT NSString *const deviceName;
 + (NSString*) bytesToHex:(NSData*)data;
 + (NSData*) hexToBytes:(NSString*) hex;
 + (void) addHelpOptionToDialog:(UIAlertController*)dialog;
+// Shadow: deleting a PC and ending an app cannot be undone, so the screen asks once more
++ (UIAlertController*) confirmWithTitle:(NSString*)title message:(NSString*)message action:(NSString*)action cancel:(NSString*)cancel handler:(void (^)(void))handler;
++ (UIAlertController*) confirmEndOfApp:(NSString*)appName action:(NSString*)action cancel:(NSString*)cancel handler:(void (^)(void))handler;
 + (BOOL) isActiveNetworkVPN;
 + (BOOL) parseAddressPortString:(NSString*)addressPort address:(NSRange*)address port:(NSRange*)port;
 + (NSString*) addressPortStringToAddress:(NSString*)addressPort;

@@ -56,7 +56,7 @@ static const char* TAG_APP_INSTALL_PATH = "AppInstallPath";
         xmlFree(statusMsgXml);
     }
     else {
-        statusMsg = @"Server Error";
+        statusMsg = @"집 PC가 요청을 처리하지 못함";
     }
     self.statusMessage = statusMsg;
     

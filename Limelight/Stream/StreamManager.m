@@ -55,13 +55,13 @@
         return;
     }
     else if (pairStatus == NULL || appversion == NULL || serverState == NULL) {
-        [_callbacks launchFailed:@"Failed to connect to PC"];
+        [_callbacks launchFailed:@"집 PC가 응답하지 않습니다.\n할 일: 집 PC가 켜져 있는지 보고 다시 시도"];
         return;
     }
     
     if (![pairStatus isEqualToString:@"1"]) {
         // Not paired
-        [_callbacks launchFailed:@"Device not paired to PC"];
+        [_callbacks launchFailed:@"이 기기가 집 PC에 등록돼 있지 않습니다.\n할 일: 첫 화면에서 PC를 눌러 다시 등록"];
         return;
     }
     
@@ -71,7 +71,7 @@
         // We can't directly identify Pascal, but we can look for HEVC Main10 which was added in the same generation.
         NSString* codecSupport = [serverInfoResp getStringTag:@"ServerCodecModeSupport"];
         if (codecSupport == nil || !([codecSupport intValue] & 0x200)) {
-            [_callbacks launchFailed:@"Your host PC's GPU doesn't support streaming video resolutions over 4K."];
+            [_callbacks launchFailed:@"집 PC의 그래픽 카드가 4K보다 큰 화면을 보내지 못합니다.\n할 일: 설정에서 해상도 낮추기"];
             return;
         }
     }
@@ -120,7 +120,7 @@
         Log(LOG_E, @"Failed Launch Response: %@", launchResp.statusMessage);
         return FALSE;
     } else if (gameSession == NULL || [gameSession isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Failed to launch app"];
+        [_callbacks launchFailed:@"앱을 열지 못했습니다.\n할 일: 잠시 뒤 다시 시도"];
         Log(LOG_E, @"Failed to parse game session");
         return FALSE;
     }
@@ -138,7 +138,7 @@
         Log(LOG_E, @"Failed Resume Response: %@", resumeResp.statusMessage);
         return FALSE;
     } else if (resume == NULL || [resume isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Failed to resume app"];
+        [_callbacks launchFailed:@"실행 중인 앱으로 돌아가지 못했습니다.\n할 일: 앱을 끝낸 뒤 다시 열기"];
         Log(LOG_E, @"Failed to parse resume response");
         return FALSE;
     }

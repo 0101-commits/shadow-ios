@@ -73,10 +73,29 @@ NSString *const deviceName = @"roth";
 + (void) addHelpOptionToDialog:(UIAlertController*)dialog {
 #if !TARGET_OS_TV
     // tvOS doesn't have a browser
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Help" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+    [dialog addAction:[UIAlertAction actionWithTitle:@"도움말" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
     }]];
 #endif
+}
+
++ (UIAlertController*) confirmWithTitle:(NSString*)title message:(NSString*)message action:(NSString*)action cancel:(NSString*)cancel handler:(void (^)(void))handler {
+    UIAlertController* dialog = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [dialog addAction:[UIAlertAction actionWithTitle:cancel style:UIAlertActionStyleCancel handler:nil]];
+    [dialog addAction:[UIAlertAction actionWithTitle:action style:UIAlertActionStyleDestructive handler:^(UIAlertAction* chosen) {
+        handler();
+    }]];
+    return dialog;
+}
+
++ (UIAlertController*) confirmEndOfApp:(NSString*)appName action:(NSString*)action cancel:(NSString*)cancel handler:(void (^)(void))handler {
+    NSString* name = appName.length > 0 ? appName : @"앱";
+    // "Desktop" starts no program on the PC, so ending it closes nothing there
+    BOOL desktop = [name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame;
+    return [self confirmWithTitle:[NSString stringWithFormat:@"%@ 끝내기", name]
+                          message:desktop ? @"집 PC에 열어 둔 창은 그대로 남습니다."
+                                          : @"집 PC에서 이 앱이 닫힙니다. 저장하지 않은 내용은 사라질 수 있습니다."
+                           action:action cancel:cancel handler:handler];
 }
 
 + (BOOL) parseAddressPortString:(NSString*)addressPort address:(NSRange*)address port:(NSRange*)port {

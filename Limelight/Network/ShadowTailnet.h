@@ -154,8 +154,7 @@ static inline bool ShadowPairingTarget(const char* typedName, const char* pairin
 }
 
 // A full MagicDNS name of the PC with this short name ("pc" -> "pc.<tailnet>.ts.net").
-// Only shadow-stage2 uses this today (on master only the test does): there, a name the
-// helper reports becomes the address of the PC only when it passes this check.
+// A name the helper reports becomes the address of the PC only when it passes this check.
 static inline bool ShadowIsFullNameOf(const char* fullName, const char* shortName) {
     static const char suffix[] = ".ts.net";
     if (fullName == NULL || shortName == NULL || shortName[0] == '\0') {

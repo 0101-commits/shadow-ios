@@ -12,6 +12,8 @@
 #import "StreamManager.h"
 #import "ControllerSupport.h"
 #import "DataManager.h"
+#import "ShadowHelper.h"
+#import "ShadowKeyBar.h"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -47,6 +49,12 @@
     UIScrollView *_scrollView;
     BOOL _userIsInteracting;
     CGSize _keyboardSize;
+    UILabel *_qualityPill;
+    NSTimer *_qualityTimer;
+    NSInteger _qualityTicks;
+    BOOL _pathRefreshing;
+    BOOL _leaving;
+    ShadowKeyBar *_keyBar;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
@@ -87,7 +95,7 @@
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
-    [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
+    [_stageLabel setText:[NSString stringWithFormat:@"%@ 화면 여는 중", self.streamConfig.appName]];
     [_stageLabel sizeToFit];
     _stageLabel.textAlignment = NSTextAlignmentCenter;
     _stageLabel.textColor = [UIColor whiteColor];
@@ -129,7 +137,7 @@
     [self.view addGestureRecognizer:_playPauseTapGestureRecognizer];
 
 #else
-    _exitSwipeRecognizer = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped)];
+    _exitSwipeRecognizer = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped:)];
     _exitSwipeRecognizer.edges = UIRectEdgeLeft;
     _exitSwipeRecognizer.delaysTouchesBegan = NO;
     _exitSwipeRecognizer.delaysTouchesEnded = NO;
@@ -143,7 +151,7 @@
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Tip: Swipe from the left edge to disconnect from your PC"];
+    [_tipLabel setText:@"왼쪽 끝에서 밀면 메뉴(잠깐 나가기, 끝내기, 키 보내기)"];
 #endif
     
     [_tipLabel sizeToFit];
@@ -225,6 +233,11 @@
             [_inactivityTimer invalidate];
             _inactivityTimer = nil;
         }
+        _leaving = YES;
+        [_qualityTimer invalidate];
+        _qualityTimer = nil;
+        [_statsUpdateTimer invalidate];
+        _statsUpdateTimer = nil;
         [[NSNotificationCenter defaultCenter] removeObserver:self];
     }
 }
@@ -308,11 +321,23 @@
 - (void) returnToMainFrame {
     // Reset display mode back to default
     [self updatePreferredDisplayMode:NO];
+
+    _leaving = YES;
+    [_qualityTimer invalidate];
+    _qualityTimer = nil;
     
     [_statsUpdateTimer invalidate];
     _statsUpdateTimer = nil;
     
+    // Shadow: an open menu or question belongs to this screen and goes with it
+    [self shadowDismissOpenDialog];
     [self.navigationController popToRootViewControllerAnimated:YES];
+}
+
+- (void) shadowDismissOpenDialog {
+    if (self.presentedViewController != nil) {
+        [self dismissViewControllerAnimated:NO completion:nil];
+    }
 }
 
 // This will fire if the user opens control center or gets a low battery message
@@ -335,6 +360,7 @@
 - (void)inactiveTimerExpired:(NSTimer*)timer {
     Log(LOG_I, @"Terminating stream after inactivity");
 
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
     
     _inactivityTimer = nil;
@@ -358,18 +384,205 @@
         _inactivityTimer = nil;
     }
     
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
 }
 
-- (void)edgeSwiped {
-    Log(LOG_I, @"User swiped to end stream");
-    
-    [self returnToMainFrame];
+#if !TARGET_OS_TV
+// Shadow: a deliberate swipe from the left edge opens a menu instead of ending the stream
+- (void)edgeSwiped:(UIScreenEdgePanGestureRecognizer*)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateEnded) {
+        return;
+    }
+    if (self.presentedViewController != nil) {
+        return;
+    }
+    // Shadow: a short brush on the edge is not a swipe
+    if ([recognizer translationInView:self.view].x < 40) {
+        return;
+    }
+    Log(LOG_I, @"User swiped from the left edge");
+    [self shadowShowStreamMenu];
 }
+#endif
+
+- (void) shadowPresentSheet:(UIAlertController*)sheet {
+    // iPad shows action sheets as popovers
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(24, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void) shadowShowStreamMenu {
+    UIAlertController* menu = [UIAlertController alertControllerWithTitle:nil
+                                                                  message:@"잠깐 나가기는 집 PC에서 실행 중인 앱을 그대로 두고, 끝내기는 닫습니다"
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"끝내기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+        UIAlertController* confirm = [Utils confirmEndOfApp:self.streamConfig.appName action:@"끝내기" cancel:@"계속 보기" handler:^{
+            [self shadowEndStream];
+        }];
+        [self presentViewController:confirm animated:YES completion:nil];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"키 보내기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [self shadowShowKeyBar];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"잠깐 나가기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        Log(LOG_I, @"Shadow: short exit, the app keeps running on the host");
+        [ShadowHelper takeReconnectRequest];
+        [self returnToMainFrame];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"계속 보기" style:UIAlertActionStyleCancel handler:nil]];
+    [self shadowPresentSheet:menu];
+}
+
+- (void) shadowEndStream {
+    Log(LOG_I, @"Shadow: end, closing the app on the host");
+    NSString* name = [ShadowHelper streamHostName];
+    [ShadowHelper takeReconnectRequest];
+    [self returnToMainFrame];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        // Give the stream a moment to stop before the app closes
+        sleep(1);
+        NSInteger status = [ShadowHelper quitAppForName:name];
+        if (status != 200) {
+            Log(LOG_W, @"Shadow: helper did not close the app (HTTP %ld)", (long)status);
+        }
+    });
+}
+
+- (void) shadowSendKeys:(NSArray<NSNumber*>*)keys {
+    // The key bar stays open, so two quick taps must not mix their key presses
+    static dispatch_queue_t keyQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keyQueue = dispatch_queue_create("com.shadow.keys", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    dispatch_async(keyQueue, ^{
+        char modifiers = 0;
+        for (NSNumber* key in keys) {
+            short vk = key.shortValue;
+            if (vk == SHADOW_VK_SHIFT) modifiers |= MODIFIER_SHIFT;
+            else if (vk == SHADOW_VK_CONTROL) modifiers |= MODIFIER_CTRL;
+            else if (vk == SHADOW_VK_MENU) modifiers |= MODIFIER_ALT;
+            else if (vk == SHADOW_VK_LWIN) modifiers |= MODIFIER_META;
+            LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_DOWN, modifiers);
+            usleep(30 * 1000);
+        }
+        usleep(50 * 1000);
+        for (NSNumber* key in [keys reverseObjectEnumerator]) {
+            short vk = key.shortValue;
+            LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_UP, modifiers);
+            if (vk == SHADOW_VK_SHIFT) modifiers &= ~MODIFIER_SHIFT;
+            else if (vk == SHADOW_VK_CONTROL) modifiers &= ~MODIFIER_CTRL;
+            else if (vk == SHADOW_VK_MENU) modifiers &= ~MODIFIER_ALT;
+            else if (vk == SHADOW_VK_LWIN) modifiers &= ~MODIFIER_META;
+            usleep(30 * 1000);
+        }
+    });
+}
+
+- (void) shadowShowKeyBar {
+    if (_keyBar.superview != nil) {
+        [self.view bringSubviewToFront:_keyBar];
+        return;
+    }
+    __weak StreamFrameViewController* weakSelf = self;
+    _keyBar = [[ShadowKeyBar alloc] initWithSendKeys:^(NSArray<NSNumber*>* keys) {
+        [weakSelf shadowSendKeys:keys];
+    }];
+    [_keyBar showInView:self.view];
+}
+
+// Quality pill: the route Tailscale took and the round trip time, not frames per second
+- (void) shadowStartQualityPill {
+    if (_qualityPill == nil) {
+        _qualityPill = [[UILabel alloc] init];
+        _qualityPill.font = [UIFont boldSystemFontOfSize:11];
+        _qualityPill.textColor = [UIColor whiteColor];
+        _qualityPill.textAlignment = NSTextAlignmentCenter;
+        _qualityPill.layer.cornerRadius = 9;
+        _qualityPill.layer.masksToBounds = YES;
+        _qualityPill.alpha = 0.85;
+        _qualityPill.userInteractionEnabled = NO;
+        [self.view addSubview:_qualityPill];
+    }
+    [_qualityTimer invalidate];
+    _qualityTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(shadowUpdateQualityPill) userInfo:nil repeats:YES];
+    [self shadowUpdateQualityPill];
+}
+
+- (void) shadowUpdateQualityPill {
+    // Shadow: ask the helper for the route every 10 s (relay can turn direct mid-stream)
+    if (++_qualityTicks % 5 == 0 && !_pathRefreshing) {
+        _pathRefreshing = YES;
+        NSString* name = [ShadowHelper streamHostName];
+        __weak StreamFrameViewController* weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+            [ShadowHelper refreshPathForName:name timeout:3];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                StreamFrameViewController* strongSelf = weakSelf;
+                if (strongSelf != nil) {
+                    strongSelf->_pathRefreshing = NO;
+                }
+            });
+        });
+    }
+    uint32_t rtt = 0, variance = 0;
+    BOOL haveRtt = LiGetEstimatedRttInfo(&rtt, &variance);
+    BOOL relay = [ShadowHelper lastPathIsRelay];
+    NSString* route = relay ? @"중계" : ([ShadowHelper lastPath].length > 0 ? @"직접" : @"연결");
+    NSString* text = haveRtt ? [NSString stringWithFormat:@"%@ %ums", route, rtt] : route;
+    BOOL good = !relay && (!haveRtt || rtt < 80);
+    _qualityPill.text = text;
+    _qualityPill.backgroundColor = good ? [UIColor colorWithRed:0.15 green:0.55 blue:0.3 alpha:1] : [UIColor colorWithRed:0.85 green:0.45 blue:0.1 alpha:1];
+    [_qualityPill sizeToFit];
+    CGSize size = CGSizeMake(_qualityPill.bounds.size.width + 16, 18);
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    _qualityPill.frame = CGRectMake(self.view.bounds.size.width - safe.right - size.width - 8, safe.top + 6, size.width, size.height);
+    [self.view bringSubviewToFront:_qualityPill];
+}
+
+// After a dropped connection, connect again (up to 2 times within a minute) instead of an error box
+static int shadowReconnectCount;
+static CFAbsoluteTime shadowLastReconnect;
+
+- (BOOL) shadowTryReconnect {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - shadowLastReconnect > 60) {
+        shadowReconnectCount = 0;
+    }
+    if (shadowReconnectCount >= 2) {
+        return NO;
+    }
+    shadowReconnectCount++;
+    shadowLastReconnect = now;
+    [self shadowDismissOpenDialog];
+    Log(LOG_I, @"Shadow: connection dropped, reconnecting (%d/2)", shadowReconnectCount);
+
+    _stageLabel.hidden = NO;
+    [_stageLabel setText:[NSString stringWithFormat:@"연결이 끊겨 다시 연결하는 중 (%d/2)", shadowReconnectCount]];
+    [_stageLabel sizeToFit];
+    _stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2);
+    [self.view bringSubviewToFront:_stageLabel];
+
+    [ShadowHelper requestReconnect];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // The user may have left in the meantime; that exit already cleared the request
+        if (self->_leaving) {
+            return;
+        }
+        [self returnToMainFrame];
+    });
+    return YES;
+}
+
 
 - (void) connectionStarted {
     Log(LOG_I, @"Connection started");
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_leaving) {
+            return;
+        }
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
         self->_stageLabel.hidden = YES;
@@ -378,6 +591,8 @@
         [self->_streamView showOnScreenControls];
         
         [self->_controllerSupport connectionEstablished];
+
+        [self shadowStartQualityPill];
         
         if (self->_settings.statsOverlay) {
             self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
@@ -399,43 +614,52 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
+        // Shadow: the user may have left while the port test was running; a late
+        // reconnect request would open the stream again after that exit
+        if (self->_leaving) {
+            return;
+        }
+        
         NSString* title;
         NSString* message;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Connection Error";
-            message = @"Your device's network connection is blocking Moonlight. Streaming may not work while connected to this network.";
+            title = @"연결하지 못함";
+            message = @"지금 네트워크가 화면 전송을 막고 있습니다.\n할 일: 다른 네트워크에서 다시 시도";
         }
         else {
+            if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && [self shadowTryReconnect]) {
+                return;
+            }
             switch (errorCode) {
                 case ML_ERROR_GRACEFUL_TERMINATION:
                     [self returnToMainFrame];
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Connection Error";
-                    message = @"No video received from host.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC에서 화면이 오지 않았습니다.\n할 일: 집 PC의 방화벽 설정을 보고 다시 시도";
                     if (portFlags != 0) {
                         char failingPorts[256];
                         LiStringifyPortFlags(portFlags, "\n", failingPorts, sizeof(failingPorts));
-                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\n방화벽에서 열어야 할 포트:\n%s", failingPorts]];
                     }
                     break;
                     
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Connection Error";
-                    message = @"Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.";
+                    title = @"연결하지 못함";
+                    message = @"네트워크가 느려 화면을 받지 못했습니다.\n할 일: 설정에서 비트레이트를 낮추거나 더 빠른 네트워크에서 다시 시도";
                     break;
                     
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Connection Error";
-                    message = @"Something went wrong on your host PC when starting the stream.\n\nMake sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.\n\nIf the issue persists, try reinstalling your GPU drivers and GeForce Experience.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC가 화면을 보내다 멈췄습니다.\n할 일: 집 PC에서 보호된 영상(OTT)을 닫고 다시 시도. 계속되면 집 PC를 다시 켜기";
                     break;
                     
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Connection Error";
-                    message = @"The host PC reported a fatal video encoding error.\n\nTry disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC가 화면을 만들지 못했습니다.\n할 일: 설정에서 HDR을 끄거나 해상도를 바꿔 다시 시도";
                     break;
                     
                 default:
@@ -450,8 +674,8 @@
                         errorString = [NSString stringWithFormat:@"%d", errorCode];
                     }
                     
-                    title = @"Connection Terminated";
-                    message = [NSString stringWithFormat: @"The connection was terminated\n\nError code: %@", errorString];
+                    title = @"연결이 끊김";
+                    message = [NSString stringWithFormat: @"집 PC와 연결이 끊겼습니다(오류 %@).\n할 일: 첫 화면에서 다시 연결", errorString];
                     break;
                 }
             }
@@ -461,9 +685,10 @@
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:conTermAlert];
-        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        [self shadowDismissOpenDialog];
         [self presentViewController:conTermAlert animated:YES completion:nil];
     });
 
@@ -473,9 +698,8 @@
 - (void) stageStarting:(const char*)stageName {
     Log(LOG_I, @"Starting %s", stageName);
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
-        NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
-        [self->_stageLabel setText:titleCase];
+        // Shadow: the stage names are English terms for developers and stay in the log
+        [self->_stageLabel setText:[NSString stringWithFormat:@"%@ 화면 여는 중", self.streamConfig.appName]];
         [self->_stageLabel sizeToFit];
         self->_stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self->_stageLabel.center.y);
     });
@@ -493,23 +717,24 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+        NSString* message = [NSString stringWithFormat:@"화면을 여는 도중에 멈췄습니다(%s, 오류 %d).\n할 일: 집 PC에서 Apollo가 켜져 있는지 보고 다시 시도", stageName, errorCode];
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
-            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\n방화벽에서 열어야 할 포트:\n%s", failingPorts]];
         }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+            message = [message stringByAppendingString:@"\n\n지금 네트워크가 화면 전송을 막고 있습니다. 다른 네트워크에서 다시 시도하세요."];
         }
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        [self shadowDismissOpenDialog];
         [self presentViewController:alert animated:YES completion:nil];
     });
     
@@ -523,13 +748,14 @@
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Error"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+        [self shadowDismissOpenDialog];
         [self presentViewController:alert animated:YES completion:nil];
     });
 }
@@ -574,10 +800,10 @@
                 
             case CONN_STATUS_POOR:
                 if (self->_streamConfig.bitRate > 5000) {
-                    [self updateOverlayText:@"Slow connection to PC\nReduce your bitrate"];
+                    [self updateOverlayText:@"집 PC와 연결이 느림\n설정에서 비트레이트 낮추기"];
                 }
                 else {
-                    [self updateOverlayText:@"Poor connection to PC"];
+                    [self updateOverlayText:@"집 PC와 연결이 불안정함"];
                 }
                 break;
         }
@@ -650,6 +876,7 @@
 - (void) streamExitRequested {
     Log(LOG_I, @"Gamepad combo requested stream exit");
     
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
 }
 
