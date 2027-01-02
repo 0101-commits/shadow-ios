@@ -614,6 +614,12 @@ static CFAbsoluteTime shadowLastReconnect;
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
+        // Shadow: the user may have left while the port test was running; a late
+        // reconnect request would open the stream again after that exit
+        if (self->_leaving) {
+            return;
+        }
+        
         NSString* title;
         NSString* message;
         
@@ -870,6 +876,7 @@ static CFAbsoluteTime shadowLastReconnect;
 - (void) streamExitRequested {
     Log(LOG_I, @"Gamepad combo requested stream exit");
     
+    [ShadowHelper takeReconnectRequest];
     [self returnToMainFrame];
 }
 
