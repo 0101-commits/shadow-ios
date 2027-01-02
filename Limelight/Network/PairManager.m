@@ -41,7 +41,7 @@
         if (![[serverInfoResp getStringTag:@"PairStatus"] isEqual:@"1"]) {
             NSString* appversion = [serverInfoResp getStringTag:@"appversion"];
             if (appversion == nil) {
-                [_callback pairFailed:@"Missing XML element"];
+                [_callback pairFailed:@"집 PC의 답을 읽지 못함"];
                 return;
             }            
             [self initiatePairWithPin:PIN forServerMajorVersion:[[appversion substringToIndex:1] intValue] withState:[serverInfoResp getStringTag:@"state"]];
@@ -100,17 +100,17 @@
     if (![self verifyResponseStatus:pairResp]) {
         // GFE does not allow pairing while a server is busy, but Sunshine does. We give it a try and display the busy error if it fails.
         if ([state hasSuffix:@"_SERVER_BUSY"]) {
-            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"You cannot pair while a previous session is still running on the host PC. Quit any running games or reboot the host PC, then try pairing again."];
+            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"집 PC에서 이전 화면 전송이 아직 실행 중임. 집 PC에서 실행 중인 앱을 끝내야 함"];
         }
         else {
-            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Pairing was declined by the target."];
+            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"집 PC가 등록을 거절함"];
         }
         return;
     }
     
     NSString* plainCert = [pairResp getStringTag:@"plaincert"];
     if ([plainCert length] == 0) {
-        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Another pairing attempt is already in progress."];
+        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"다른 기기가 등록하는 중임"];
         return;
     }
     
@@ -138,7 +138,7 @@
     HttpResponse* challengeResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:challengeResp withUrlRequest:[_httpManager newChallengeRequest:encryptedChallenge]]];
     if (![self verifyResponseStatus:challengeResp]) {
-        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"Pairing stage #2 failed"];
+        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"등록 2단계에서 멈춤"];
         return;
     }
     
@@ -167,7 +167,7 @@
     HttpResponse* secretResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:secretResp withUrlRequest:[_httpManager newChallengeRespRequest:challengeRespEncrypted]]];
     if (![self verifyResponseStatus:secretResp]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Pairing stage #3 failed"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"등록 3단계에서 멈춤"];
         return;
     }
     
@@ -176,7 +176,7 @@
     NSData* serverSignature = [serverSecretResp subdataWithRange:NSMakeRange(16, serverSecretResp.length - 16)];
     
     if (![cryptoMan verifySignature:serverSecret withSignature:serverSignature andCert:[Utils hexToBytes:plainCert]]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Server certificate invalid"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"집 PC의 인증서가 올바르지 않음"];
         return;
     }
     
@@ -189,7 +189,7 @@
         serverChallengeRespHash = [cryptoMan SHA1HashData: serverChallengeRespHashInput];
     }
     if (![serverChallengeRespHash isEqual:serverResponse]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Incorrect PIN"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"PIN이 맞지 않음"];
         return;
     }
     
@@ -197,14 +197,14 @@
     HttpResponse* clientSecretResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:clientSecretResp withUrlRequest:[_httpManager newClientSecretRespRequest:[Utils bytesToHex:clientPairingSecret]]]];
     if (![self verifyResponseStatus:clientSecretResp]) {
-        [self finishPairing:bgId forResponse:clientSecretResp withFallbackError:@"Pairing stage #4 failed"];
+        [self finishPairing:bgId forResponse:clientSecretResp withFallbackError:@"등록 4단계에서 멈춤"];
         return;
     }
     
     HttpResponse* clientPairChallengeResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:clientPairChallengeResp withUrlRequest:[_httpManager newPairChallenge]]];
     if (![self verifyResponseStatus:clientPairChallengeResp]) {
-        [self finishPairing:bgId forResponse:clientPairChallengeResp withFallbackError:@"Pairing stage #5 failed"];
+        [self finishPairing:bgId forResponse:clientPairChallengeResp withFallbackError:@"등록 5단계에서 멈춤"];
         return;
     }
     

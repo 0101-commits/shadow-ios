@@ -128,7 +128,7 @@
 
 - (void) discoverHost:(NSString *)hostAddress withCallback:(void (^)(TemporaryHost *, NSString*))callback {
     BOOL prohibitedAddress = [DiscoveryManager isProhibitedAddress:hostAddress];
-    NSString* prohibitedAddressMessage = [NSString stringWithFormat: @"Moonlight only supports adding PCs on your local network on %s.",
+    NSString* prohibitedAddressMessage = [NSString stringWithFormat: @"%s에서는 같은 네트워크에 있는 PC만 추가할 수 있습니다.",
     #if TARGET_OS_TV
                                    "tvOS"
     #else
@@ -197,12 +197,12 @@
         }
         
         if (![self addHostToDiscovery:host]) {
-            callback(nil, @"Host information updated");
+            callback(nil, @"이미 추가된 PC라 정보만 새로 고쳤습니다.");
         } else {
             callback(host, nil);
         }
     } else if (!prohibitedAddress) {
-        callback(nil, @"Could not connect to host.\n\nIf you're hosting using GeForce Experience, make sure you've enabled the toggle on the SHIELD tab.\n\nIf you're hosting using Sunshine, ensure it is running properly. If you're using a non-default port, you will need to include that here.");
+        callback(nil, @"집 PC에 연결하지 못했습니다.\n할 일: 집 PC와 Apollo가 켜져 있는지, 이름을 맞게 적었는지 보고 다시 시도");
     } else {
         callback(nil, prohibitedAddressMessage);
     }

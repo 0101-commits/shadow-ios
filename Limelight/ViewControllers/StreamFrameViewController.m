@@ -13,6 +13,7 @@
 #import "ControllerSupport.h"
 #import "DataManager.h"
 #import "ShadowHelper.h"
+#import "ShadowKeyBar.h"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -53,6 +54,7 @@
     NSInteger _qualityTicks;
     BOOL _pathRefreshing;
     BOOL _leaving;
+    ShadowKeyBar *_keyBar;
     
 #if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
@@ -407,14 +409,6 @@
     UIAlertController* menu = [UIAlertController alertControllerWithTitle:nil
                                                                   message:@"잠깐 나가기는 집 PC에서 실행 중인 앱을 그대로 두고, 끝내기는 닫습니다"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    [menu addAction:[UIAlertAction actionWithTitle:@"키 보내기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
-        [self shadowShowKeyMenu];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"잠깐 나가기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
-        Log(LOG_I, @"Shadow: short exit, the app keeps running on the host");
-        [ShadowHelper takeReconnectRequest];
-        [self returnToMainFrame];
-    }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"끝내기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         Log(LOG_I, @"Shadow: end, closing the app on the host");
         NSString* name = [ShadowHelper streamHostName];
@@ -429,21 +423,26 @@
             }
         });
     }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"키 보내기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [self shadowShowKeyBar];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"잠깐 나가기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        Log(LOG_I, @"Shadow: short exit, the app keeps running on the host");
+        [ShadowHelper takeReconnectRequest];
+        [self returnToMainFrame];
+    }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"계속 보기" style:UIAlertActionStyleCancel handler:nil]];
     [self shadowPresentSheet:menu];
 }
 
-// Windows virtual key codes
-#define SHADOW_VK_TAB     0x09
-#define SHADOW_VK_SHIFT   0x10
-#define SHADOW_VK_CONTROL 0x11
-#define SHADOW_VK_MENU    0x12
-#define SHADOW_VK_ESCAPE  0x1B
-#define SHADOW_VK_LWIN    0x5B
-#define SHADOW_VK_F4      0x73
-
 - (void) shadowSendKeys:(NSArray<NSNumber*>*)keys {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    // The key bar stays open, so two quick taps must not mix their key presses
+    static dispatch_queue_t keyQueue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keyQueue = dispatch_queue_create("com.shadow.keys", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    dispatch_async(keyQueue, ^{
         char modifiers = 0;
         for (NSNumber* key in keys) {
             short vk = key.shortValue;
@@ -467,26 +466,16 @@
     });
 }
 
-- (void) shadowShowKeyMenu {
-    NSArray* items = @[
-        @[@"시작 메뉴 (Win)", @[@(SHADOW_VK_LWIN)]],
-        @[@"바탕 화면 (Win+D)", @[@(SHADOW_VK_LWIN), @('D')]],
-        @[@"창 전환 (Alt+Tab)", @[@(SHADOW_VK_MENU), @(SHADOW_VK_TAB)]],
-        @[@"창 닫기 (Alt+F4)", @[@(SHADOW_VK_MENU), @(SHADOW_VK_F4)]],
-        @[@"작업 관리자 (Ctrl+Shift+Esc)", @[@(SHADOW_VK_CONTROL), @(SHADOW_VK_SHIFT), @(SHADOW_VK_ESCAPE)]],
-        @[@"복사 (Ctrl+C)", @[@(SHADOW_VK_CONTROL), @('C')]],
-        @[@"붙여넣기 (Ctrl+V)", @[@(SHADOW_VK_CONTROL), @('V')]],
-        @[@"Esc", @[@(SHADOW_VK_ESCAPE)]],
-    ];
-    UIAlertController* sheet = [UIAlertController alertControllerWithTitle:@"키 보내기" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSArray* item in items) {
-        NSArray* keys = item[1];
-        [sheet addAction:[UIAlertAction actionWithTitle:item[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
-            [self shadowSendKeys:keys];
-        }]];
+- (void) shadowShowKeyBar {
+    if (_keyBar.superview != nil) {
+        [self.view bringSubviewToFront:_keyBar];
+        return;
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"닫기" style:UIAlertActionStyleCancel handler:nil]];
-    [self shadowPresentSheet:sheet];
+    __weak StreamFrameViewController* weakSelf = self;
+    _keyBar = [[ShadowKeyBar alloc] initWithSendKeys:^(NSArray<NSNumber*>* keys) {
+        [weakSelf shadowSendKeys:keys];
+    }];
+    [_keyBar showInView:self.view];
 }
 
 // Quality pill: the route Tailscale took and the round trip time, not frames per second
@@ -616,8 +605,8 @@ static CFAbsoluteTime shadowLastReconnect;
         NSString* message;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Connection Error";
-            message = @"Your device's network connection is blocking Moonlight. Streaming may not work while connected to this network.";
+            title = @"연결하지 못함";
+            message = @"지금 네트워크가 화면 전송을 막고 있습니다.\n할 일: 다른 네트워크에서 다시 시도";
         }
         else {
             if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && [self shadowTryReconnect]) {
@@ -629,29 +618,29 @@ static CFAbsoluteTime shadowLastReconnect;
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Connection Error";
-                    message = @"No video received from host.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC에서 화면이 오지 않았습니다.\n할 일: 집 PC의 방화벽 설정을 보고 다시 시도";
                     if (portFlags != 0) {
                         char failingPorts[256];
                         LiStringifyPortFlags(portFlags, "\n", failingPorts, sizeof(failingPorts));
-                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\n방화벽에서 열어야 할 포트:\n%s", failingPorts]];
                     }
                     break;
                     
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Connection Error";
-                    message = @"Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.";
+                    title = @"연결하지 못함";
+                    message = @"네트워크가 느려 화면을 받지 못했습니다.\n할 일: 설정에서 비트레이트를 낮추거나 더 빠른 네트워크에서 다시 시도";
                     break;
                     
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Connection Error";
-                    message = @"Something went wrong on your host PC when starting the stream.\n\nMake sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.\n\nIf the issue persists, try reinstalling your GPU drivers and GeForce Experience.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC가 화면을 보내다 멈췄습니다.\n할 일: 집 PC에서 보호된 영상(OTT)을 닫고 다시 시도. 계속되면 집 PC를 다시 켜기";
                     break;
                     
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Connection Error";
-                    message = @"The host PC reported a fatal video encoding error.\n\nTry disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.";
+                    title = @"연결하지 못함";
+                    message = @"집 PC가 화면을 만들지 못했습니다.\n할 일: 설정에서 HDR을 끄거나 해상도를 바꿔 다시 시도";
                     break;
                     
                 default:
@@ -666,8 +655,8 @@ static CFAbsoluteTime shadowLastReconnect;
                         errorString = [NSString stringWithFormat:@"%d", errorCode];
                     }
                     
-                    title = @"Connection Terminated";
-                    message = [NSString stringWithFormat: @"The connection was terminated\n\nError code: %@", errorString];
+                    title = @"연결이 끊김";
+                    message = [NSString stringWithFormat: @"집 PC와 연결이 끊겼습니다(오류 %@).\n할 일: 첫 화면에서 다시 연결", errorString];
                     break;
                 }
             }
@@ -677,7 +666,7 @@ static CFAbsoluteTime shadowLastReconnect;
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:conTermAlert];
-        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         if (self.presentedViewController != nil) {
@@ -692,9 +681,8 @@ static CFAbsoluteTime shadowLastReconnect;
 - (void) stageStarting:(const char*)stageName {
     Log(LOG_I, @"Starting %s", stageName);
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
-        NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
-        [self->_stageLabel setText:titleCase];
+        // Shadow: the stage names are English terms for developers and stay in the log
+        [self->_stageLabel setText:[NSString stringWithFormat:@"%@ 화면 여는 중", self.streamConfig.appName]];
         [self->_stageLabel sizeToFit];
         self->_stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self->_stageLabel.center.y);
     });
@@ -712,21 +700,21 @@ static CFAbsoluteTime shadowLastReconnect;
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+        NSString* message = [NSString stringWithFormat:@"화면을 여는 도중에 멈췄습니다(%s, 오류 %d).\n할 일: 집 PC에서 Apollo가 켜져 있는지 보고 다시 시도", stageName, errorCode];
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
-            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nCheck your firewall and port forwarding rules for port(s):\n%s", failingPorts]];
+            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\n방화벽에서 열어야 할 포트:\n%s", failingPorts]];
         }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+            message = [message stringByAppendingString:@"\n\n지금 네트워크가 화면 전송을 막고 있습니다. 다른 네트워크에서 다시 시도하세요."];
         }
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -742,11 +730,11 @@ static CFAbsoluteTime shadowLastReconnect;
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connection Error"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [Utils addHelpOptionToDialog:alert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -793,10 +781,10 @@ static CFAbsoluteTime shadowLastReconnect;
                 
             case CONN_STATUS_POOR:
                 if (self->_streamConfig.bitRate > 5000) {
-                    [self updateOverlayText:@"Slow connection to PC\nReduce your bitrate"];
+                    [self updateOverlayText:@"집 PC와 연결이 느림\n설정에서 비트레이트 낮추기"];
                 }
                 else {
-                    [self updateOverlayText:@"Poor connection to PC"];
+                    [self updateOverlayText:@"집 PC와 연결이 불안정함"];
                 }
                 break;
         }

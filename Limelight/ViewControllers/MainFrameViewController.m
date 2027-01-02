@@ -80,10 +80,10 @@ static NSMutableSet* hostList;
     // Needs to be synchronous to ensure the alert is shown before any potential
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
-        self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Pairing"
-                                                               message:[NSString stringWithFormat:@"If this PC is reached over Tailscale, Shadow enters the PIN automatically. Otherwise, enter it in the Shadow Host page or the host's web UI: %@", PIN]
+        self->_pairAlert = [UIAlertController alertControllerWithTitle:@"기기 등록"
+                                                               message:[NSString stringWithFormat:@"Tailscale로 연결된 PC면 Shadow가 PIN을 자동으로 넣습니다. 아니면 집 PC 도우미 화면에 이 PIN을 넣으세요: %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
-        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
             [self->_discMan startDiscovery];
             [self hideLoadingFrame: ^{
@@ -98,11 +98,11 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
-    UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"Pairing Failed"
-                                                                          message:message
+    UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"기기를 등록하지 못함"
+                                                                          message:[message stringByAppendingString:@"\n할 일: 다시 시도"]
                                                                    preferredStyle:UIAlertControllerStyleAlert];
     [Utils addHelpOptionToDialog:failedDialog];
-    [failedDialog addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [failedDialog addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
     
     [_discMan startDiscovery];
     
@@ -155,7 +155,7 @@ static NSMutableSet* hostList;
 
 - (void)enableUpButton {
 #if !TARGET_OS_TV
-    [self->_upButton setTitle:@"Select New Host"];
+    [self->_upButton setTitle:@"다른 PC 고르기"];
 #endif
 }
 
@@ -164,10 +164,10 @@ static NSMutableSet* hostList;
         self.title = _selectedHost.name;
     }
     else if ([hostList count] == 0) {
-        self.title = @"Searching for PCs on your network...";
+        self.title = @"집 PC 찾는 중";
     }
     else {
-        self.title = @"Select Host";
+        self.title = @"집 PC 고르기";
     }
 }
 
@@ -222,11 +222,11 @@ static NSMutableSet* hostList;
                     return;
                 }
                 
-                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connection Interrupted"
-                                                                                      message:appListResp.statusMessage
+                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"연결이 끊김"
+                                                                                      message:[appListResp.statusMessage stringByAppendingString:@"\n할 일: 집 PC가 켜져 있는지 보고 다시 시도"]
                                                                                preferredStyle:UIAlertControllerStyleAlert];
                 [Utils addHelpOptionToDialog:applistAlert];
-                [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [applistAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
                 [self hideLoadingFrame: ^{
                     [self showHostSelectionView];
                     [[self activeViewController] presentViewController:applistAlert animated:YES completion:nil];
@@ -361,11 +361,11 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayDnsFailedDialog {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Network Error"
-                                                                   message:@"Failed to resolve host."
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
+                                                                   message:@"PC 주소를 찾지 못했습니다.\n할 일: Tailscale이 켜져 있는지 보고 다시 시도"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [Utils addHelpOptionToDialog:alert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
@@ -450,11 +450,11 @@ static NSMutableSet* hostList;
                         return;
                     }
                     
-                    UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connection Failed"
-                                                                            message:serverInfoResp.statusMessage
+                    UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"연결하지 못함"
+                                                                            message:[serverInfoResp.statusMessage stringByAppendingString:@"\n할 일: 집 PC가 켜져 있는지 보고 다시 시도"]
                                                                                    preferredStyle:UIAlertControllerStyleAlert];
                     [Utils addHelpOptionToDialog:applistAlert];
-                    [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                    [applistAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
                     
                     // Only display an alert if this was the result of a real
                     // user action, not just passively entering the foreground again
@@ -886,20 +886,20 @@ static NSMutableSet* hostList;
     
     switch (host.state) {
         case StateOffline:
-            message = @"Offline";
+            message = @"연결 안 됨";
             break;
             
         case StateOnline:
             if (host.pairState == PairStatePaired) {
-                message = @"Online - Paired";
+                message = @"켜짐, 등록됨";
             }
             else {
-                message = @"Online - Not Paired";
+                message = @"켜짐, 등록 안 됨";
             }
             break;
         
         case StateUnknown:
-            message = @"Connecting";
+            message = @"확인하는 중";
             break;
             
         default:
@@ -907,81 +907,7 @@ static NSMutableSet* hostList;
     }
     
     UIAlertController* longClickAlert = [UIAlertController alertControllerWithTitle:host.name message:message preferredStyle:UIAlertControllerStyleActionSheet];
-    if (host.state != StateOnline) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Wake PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"Wake-On-LAN" message:@"" preferredStyle:UIAlertControllerStyleAlert];
-            [wolAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-            if (host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-                wolAlert.message = @"Host MAC unknown, unable to send WOL Packet";
-            } else {
-                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                    [WakeOnLanManager wakeHost:host];
-                });
-                wolAlert.message = @"Successfully sent wake-up request. It may take a few moments for the PC to wake. If it never wakes up, ensure it's properly configured for Wake-on-LAN.";
-            }
-            [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
-        }]];
-    }
-    else if (host.pairState == PairStatePaired) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"View All Apps" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            self->_showHiddenApps = YES;
-            // Shadow: show the app grid instead of running the automatic steps
-            self->_shadowBypass = YES;
-            [self hostClicked:host view:view];
-        }]];
-        
-#if !TARGET_OS_TV
-        if (host.isNvidiaServerSoftware) {
-            [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-                [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
-            }]];
-        }
-#endif
-    }
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Test Network" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
-        [self showLoadingFrame:^{
-            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                // Perform the network test on a GCD worker thread. It may take a while.
-                unsigned int portTestResult = LiTestClientConnectivity(CONN_TEST_SERVER, 443, ML_PORT_FLAG_ALL);
-                dispatch_sync(dispatch_get_main_queue(), ^{
-                    [self hideLoadingFrame:^{
-                        NSString* message;
-                        
-                        if (portTestResult == 0) {
-                            message = @"This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.\n\nVisit the Moonlight Setup Guide on GitHub for additional setup help and troubleshooting steps.";
-                        }
-                        else if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
-                            message = @"The network test could not be performed because none of Moonlight's connection testing servers were reachable. Check your Internet connection or try again later.";
-                        }
-                        else {
-                            char blockedPorts[512];
-                            LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
-                            message = [NSString stringWithFormat:@"Your current network connection seems to be blocking Moonlight. Streaming may not work while connected to this network.\n\nThe following network ports were blocked:\n%s", blockedPorts];
-                        }
-                        
-                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"Network Test Complete" message:message preferredStyle:UIAlertControllerStyleAlert];
-                        [netTestAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-                        [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
-                    }];
-                });
-            });
-        }];
-    }]];
-#if !TARGET_OS_TV
-    if (host.state != StateOnline) {
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
-        }]];
-        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Connection Help" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
-        }]];
-    }
-#endif
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:[ShadowHelper gameMode] ? @"작업 모드로 바꾸기 (지금 게임 모드)" : @"게임 모드로 바꾸기 (지금 작업 모드)"
-                                                       style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
-        [ShadowHelper setGameMode:![ShadowHelper gameMode]];
-    }]];
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Remove Host" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"이 PC 지우기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         [self->_discMan removeHostFromDiscovery:host];
         DataManager* dataMan = [[DataManager alloc] init];
         [dataMan removeHost:host];
@@ -991,7 +917,81 @@ static NSMutableSet* hostList;
         }
         
     }]];
-    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    if (host.state != StateOnline) {
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"PC 켜기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+            UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"PC 켜기" message:@"" preferredStyle:UIAlertControllerStyleAlert];
+            [wolAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
+            if (host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"]) {
+                wolAlert.message = @"이 PC의 네트워크 주소(MAC)를 몰라 켜기 신호를 보내지 못했습니다.\n할 일: PC를 직접 켜고 한 번 연결";
+            } else {
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    [WakeOnLanManager wakeHost:host];
+                });
+                wolAlert.message = @"켜기 신호를 보냈습니다. 켜질 때까지 잠시 걸립니다.\n켜지지 않으면: PC의 Wake-on-LAN 설정 확인";
+            }
+            [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
+        }]];
+    }
+    else if (host.pairState == PairStatePaired) {
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"앱 모두 보기" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+            self->_showHiddenApps = YES;
+            // Shadow: show the app grid instead of running the automatic steps
+            self->_shadowBypass = YES;
+            [self hostClicked:host view:view];
+        }]];
+        
+#if !TARGET_OS_TV
+        if (host.isNvidiaServerSoftware) {
+            [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream 종료 안내" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+                [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
+            }]];
+        }
+#endif
+    }
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"연결 확인" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [self showLoadingFrame:^{
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                // Perform the network test on a GCD worker thread. It may take a while.
+                unsigned int portTestResult = LiTestClientConnectivity(CONN_TEST_SERVER, 443, ML_PORT_FLAG_ALL);
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    [self hideLoadingFrame:^{
+                        NSString* message;
+                        
+                        if (portTestResult == 0) {
+                            message = @"지금 네트워크는 화면 전송을 막지 않습니다.\n그래도 연결이 안 되면: 집 PC의 방화벽 설정 확인";
+                        }
+                        else if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
+                            message = @"확인용 서버가 응답하지 않아 확인하지 못했습니다.\n할 일: 인터넷 연결을 보고 다시 시도";
+                        }
+                        else {
+                            char blockedPorts[512];
+                            LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
+                            message = [NSString stringWithFormat:@"지금 네트워크가 화면 전송을 막고 있습니다.\n할 일: 다른 네트워크에서 다시 시도\n\n막힌 포트:\n%s", blockedPorts];
+                        }
+                        
+                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"연결 확인 결과" message:message preferredStyle:UIAlertControllerStyleAlert];
+                        [netTestAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
+                        [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
+                    }];
+                });
+            });
+        }];
+    }]];
+#if !TARGET_OS_TV
+    if (host.state != StateOnline) {
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream 종료 안내" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+            [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
+        }]];
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:@"연결 도움말" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+            [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
+        }]];
+    }
+#endif
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:[ShadowHelper gameMode] ? @"작업 모드로 바꾸기 (지금 게임 모드)" : @"게임 모드로 바꾸기 (지금 작업 모드)"
+                                                       style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [ShadowHelper setGameMode:![ShadowHelper gameMode]];
+    }]];
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleCancel handler:nil]];
     
     // these two lines are required for iPad support of UIAlertSheet
     longClickAlert.popoverPresentationController.sourceView = view;
@@ -1003,8 +1003,8 @@ static NSMutableSet* hostList;
 - (void) addHostClicked {
     Log(LOG_D, @"Clicked add host");
     UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"집 PC 추가" message:@"집 PC의 Tailscale 이름을 넣으세요. 짧은 이름이면 Shadow가 전체 이름으로 바꿔 저장합니다" preferredStyle:UIAlertControllerStyleAlert];
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+    [alertController addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleCancel handler:nil]];
+    [alertController addAction:[UIAlertAction actionWithTitle:@"추가" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         NSString* hostAddress = [((UITextField*)[[alertController textFields] objectAtIndex:0]).text trim];
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
@@ -1024,12 +1024,12 @@ static NSMutableSet* hostList;
                         unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
                                                                                 ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
                         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-                            error = [error stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+                            error = [error stringByAppendingString:@"\n\n지금 네트워크가 화면 전송을 막고 있습니다. 다른 네트워크에서 다시 시도하세요."];
                         }
                         
-                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"Add Host Manually" message:error preferredStyle:UIAlertControllerStyleAlert];
+                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"집 PC 추가" message:error preferredStyle:UIAlertControllerStyleAlert];
                         [Utils addHelpOptionToDialog:hostNotFoundAlert];
-                        [hostNotFoundAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        [hostNotFoundAlert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [self hideLoadingFrame:^{
                                 [[self activeViewController] presentViewController:hostNotFoundAlert animated:YES completion:nil];
@@ -1177,14 +1177,14 @@ static NSMutableSet* hostList;
     
     if (currentApp == nil || [app.id isEqualToString:currentApp.id]) {
         if (app.hidden) {
-            message = @"Hidden";
+            message = @"숨긴 앱";
         }
         else {
             message = @"";
         }
     }
     else {
-        message = [NSString stringWithFormat:@"%@ is currently running", currentApp.name];
+        message = [NSString stringWithFormat:@"%@ 실행 중", currentApp.name];
     }
     
     UIAlertController* alertController = [UIAlertController
@@ -1192,23 +1192,9 @@ static NSMutableSet* hostList;
                                           message:message
                                           preferredStyle:UIAlertControllerStyleActionSheet];
     
-    [alertController addAction:[UIAlertAction
-                                actionWithTitle:currentApp == nil ? @"Launch App" : ([app.id isEqualToString:currentApp.id] ? @"Resume App" : @"Resume Running App") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-        if (currentApp != nil) {
-            Log(LOG_I, @"Resuming application: %@", currentApp.name);
-            [self prepareToStreamApp:currentApp];
-        }
-        else {
-            Log(LOG_I, @"Launching application: %@", app.name);
-            [self prepareToStreamApp:app];
-        }
-
-        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
-    }]];
-    
     if (currentApp != nil) {
         [alertController addAction:[UIAlertAction actionWithTitle:
-                                    [app.id isEqualToString:currentApp.id] ? @"Quit App" : @"Quit Running App and Start" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action){
+                                    [app.id isEqualToString:currentApp.id] ? @"앱 끝내기" : @"실행 중인 앱을 끝내고 열기" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action){
                                         Log(LOG_I, @"Quitting application: %@", currentApp.name);
                                         [self showLoadingFrame: ^{
                                             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -1238,11 +1224,10 @@ static NSMutableSet* hostList;
 
                                                 // If it fails, display an error and stop the current operation
                                                 if (quitResponse.statusCode != 200) {
-                                                    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Quitting App Failed"
-                                                                                                message:@"Failed to quit app. If this app was started by "
-                                                             "another device, you'll need to quit from that device."
+                                                    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"앱을 끝내지 못함"
+                                                                                                message:@"다른 기기에서 연 앱이면 그 기기에서 끝내야 합니다."
                                                                                          preferredStyle:UIAlertControllerStyleAlert];
-                                                    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                                                    [alert addAction:[UIAlertAction actionWithTitle:@"확인" style:UIAlertActionStyleDefault handler:nil]];
                                                     dispatch_async(dispatch_get_main_queue(), ^{
                                                         [self updateAppsForHost:app.host];
                                                         [self hideLoadingFrame: ^{
@@ -1272,8 +1257,22 @@ static NSMutableSet* hostList;
                                     }]];
     }
 
+    [alertController addAction:[UIAlertAction
+                                actionWithTitle:currentApp == nil ? @"앱 열기" : ([app.id isEqualToString:currentApp.id] ? @"이어서 보기" : @"실행 중인 앱 이어서 보기") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        if (currentApp != nil) {
+            Log(LOG_I, @"Resuming application: %@", currentApp.name);
+            [self prepareToStreamApp:currentApp];
+        }
+        else {
+            Log(LOG_I, @"Launching application: %@", app.name);
+            [self prepareToStreamApp:app];
+        }
+
+        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+    }]];
+    
     if (currentApp == nil || ![app.id isEqualToString:currentApp.id] || app.hidden) {
-        [alertController addAction:[UIAlertAction actionWithTitle:app.hidden ? @"Show App" : @"Hide App"
+        [alertController addAction:[UIAlertAction actionWithTitle:app.hidden ? @"앱 보이기" : @"앱 숨기기"
                                                             style:app.hidden ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive
                                                           handler:^(UIAlertAction* action) {
             app.hidden = !app.hidden;
@@ -1284,7 +1283,7 @@ static NSMutableSet* hostList;
         }]];
     }
     
-    [alertController addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alertController addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleCancel handler:nil]];
 
     // these two lines are required for iPad support of UIAlertSheet
     alertController.popoverPresentationController.sourceView = view;

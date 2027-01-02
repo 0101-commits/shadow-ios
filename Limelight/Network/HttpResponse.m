@@ -66,14 +66,14 @@
         xmlFree(statusMsgXml);
     }
     else {
-        self.statusMessage = @"Server Error";
+        self.statusMessage = @"집 PC가 요청을 처리하지 못함";
     }
     
     if (self.statusCode == -1 && [self.statusMessage isEqualToString:@"Invalid"]) {
         // Special case handling an audio capture error which GFE doesn't
         // provide any useful status message for.
         self.statusCode = 418;
-        self.statusMessage = @"Missing audio capture device. Reinstalling GeForce Experience should resolve this error.";
+        self.statusMessage = @"집 PC에 소리 장치가 없음";
     }
 
     node = node->children;
